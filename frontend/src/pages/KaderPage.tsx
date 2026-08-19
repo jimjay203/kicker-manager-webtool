@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, eur, POSITION_LABEL, type SzenarioDetail, type SzenarioKurz } from "../api";
+import {
+  api, eur, POSITION_LABEL,
+  type SimulationErgebnis, type SolverVorschlag, type SzenarioDetail, type SzenarioKurz,
+} from "../api";
 import { useAktiverEntwurf } from "../aktiverEntwurf";
+import { Histogram } from "../charts/BarChart";
 
 // Werkzeug ist bewusst auf Liga 1 (Bundesliga) eingeschränkt -- nur die
 // Bundesliga wird tatsächlich gespielt, siehe README.md.
@@ -12,6 +16,12 @@ export function KaderPage() {
   const [detail, setDetail] = useState<SzenarioDetail | null>(null);
   const [neuerName, setNeuerName] = useState("");
   const [spielerIdEingabe, setSpielerIdEingabe] = useState("");
+  const [vorschlaege, setVorschlaege] = useState<SolverVorschlag[] | null>(null);
+  const [solveFehler, setSolveFehler] = useState<string | null>(null);
+  const [solveLaeuft, setSolveLaeuft] = useState(false);
+  const [simulation, setSimulation] = useState<SimulationErgebnis | null>(null);
+  const [simFehler, setSimFehler] = useState<string | null>(null);
+  const [simLaeuft, setSimLaeuft] = useState(false);
 
   const szenarienLaden = () => {
     api.squad.szenarien(LIGA).then((d) => {
@@ -28,6 +38,8 @@ export function KaderPage() {
   useEffect(() => {
     if (aktiv) api.squad.detail(aktiv.id).then(setDetail);
     else setDetail(null);
+    setVorschlaege(null);
+    setSimulation(null);
   }, [aktiv]);
 
   const anlegen = async () => {
@@ -52,6 +64,42 @@ export function KaderPage() {
     await api.squad.spielerEntfernen(aktiv.id, playerId);
     api.squad.detail(aktiv.id).then(setDetail);
     szenarienLaden();
+  };
+
+  const solverVorschlagAnfordern = async () => {
+    if (!aktiv) return;
+    setSolveLaeuft(true);
+    setSolveFehler(null);
+    try {
+      const res = await api.squad.solve(aktiv.id, 3);
+      setVorschlaege(res.vorschlaege);
+    } catch (e) {
+      setSolveFehler((e as Error).message);
+    } finally {
+      setSolveLaeuft(false);
+    }
+  };
+
+  const vorschlagUebernehmen = async (v: SolverVorschlag) => {
+    if (!aktiv) return;
+    await api.squad.uebernehmen(aktiv.id, v.spieler.map((s) => s.player_id));
+    setVorschlaege(null);
+    api.squad.detail(aktiv.id).then(setDetail);
+    szenarienLaden();
+  };
+
+  const simulieren = async () => {
+    if (!aktiv) return;
+    setSimLaeuft(true);
+    setSimFehler(null);
+    try {
+      const res = await api.squad.simulieren(aktiv.id, 3000);
+      setSimulation(res);
+    } catch (e) {
+      setSimFehler((e as Error).message);
+    } finally {
+      setSimLaeuft(false);
+    }
   };
 
   return (
@@ -81,7 +129,7 @@ export function KaderPage() {
       </div>
 
       {detail && (
-        <div className="card">
+        <div className="card" style={{ marginBottom: "var(--space-4)" }}>
           <span className="card-kicker">Detail</span>
           <h3>{detail.name}</h3>
           <div className="grid" style={{ marginTop: "var(--space-3)" }}>
@@ -142,6 +190,96 @@ export function KaderPage() {
                 ))}
               </tbody>
             </table>
+          )}
+        </div>
+      )}
+
+      {aktiv && (
+        <div className="card" style={{ marginBottom: "var(--space-4)" }}>
+          <span className="card-kicker">Deutung — unbestätigt</span>
+          <h3>Solver-Vorschlag</h3>
+          <p className="footnote">
+            Füllt die freien Plätze punktemaximal unter Budget/Quoten -- committet nichts, bis ein Vorschlag
+            übernommen wird. Bereits im Entwurf befindliche Spieler bleiben fixiert.
+          </p>
+          <button className="btn" onClick={solverVorschlagAnfordern} disabled={solveLaeuft}>
+            {solveLaeuft ? "Rechnet …" : "Vorschlag berechnen"}
+          </button>
+          {solveFehler && <p className="error-state">Fehler: {solveFehler}</p>}
+          {vorschlaege && vorschlaege.length === 0 && <p className="empty-state">Keine zulässige Lösung gefunden.</p>}
+          {vorschlaege?.map((v, i) => (
+            <div key={i} className="card" style={{ marginTop: "var(--space-3)" }}>
+              <span className="card-kicker">Alternative {i + 1}</span>
+              <p>
+                {v.total_points.toFixed(0)} Prognosepunkte gesamt · {eur(v.total_cost)}
+              </p>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Verein</th>
+                    <th>Position</th>
+                    <th className="num">Marktwert</th>
+                    <th className="num">Prognose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {v.spieler.map((s) => (
+                    <tr key={s.player_id}>
+                      <td>{s.name ?? s.player_id}</td>
+                      <td>{s.verein_2026 ?? "–"}</td>
+                      <td>{s.position_2026 ? POSITION_LABEL[s.position_2026] : "–"}</td>
+                      <td className="num">{eur(s.market_value_2026)}</td>
+                      <td className="num">{s.predicted_points_2026 != null ? s.predicted_points_2026.toFixed(0) : "–"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <button className="btn" style={{ marginTop: "var(--space-2)" }} onClick={() => vorschlagUebernehmen(v)}>
+                Diesen Vorschlag übernehmen
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {aktiv && (
+        <div className="card">
+          <span className="card-kicker">Deutung</span>
+          <h3>Simulation</h3>
+          <p className="footnote">
+            Bootstrap aus den echten Punkte-je-Spiel-Historien der 22 Kaderspieler, je simulierter Saison die
+            beste zulässige Elf pro Spieltag (nicht die Kadersumme). Zielgröße ist der Median, nicht der
+            Mittelwert (Robustheit vor Erwartungswert).
+          </p>
+          <button className="btn" onClick={simulieren} disabled={simLaeuft}>
+            {simLaeuft ? "Simuliert …" : "3.000 Saisons simulieren"}
+          </button>
+          {simFehler && <p className="error-state">Fehler: {simFehler}</p>}
+          {simulation && (
+            <>
+              <div className="grid" style={{ marginTop: "var(--space-3)" }}>
+                <div className="card" style={{ gridColumn: "span 3" }}>
+                  <span className="card-kicker">Median</span>
+                  <div className="value-hero">{simulation.zusammenfassung.median.toFixed(0)}</div>
+                </div>
+                <div className="card" style={{ gridColumn: "span 3" }}>
+                  <span className="card-kicker">Q25</span>
+                  <div className="value-hero">{simulation.zusammenfassung.q25.toFixed(0)}</div>
+                </div>
+                <div className="card" style={{ gridColumn: "span 3" }}>
+                  <span className="card-kicker">10. Perzentil</span>
+                  <div className="value-hero">{simulation.zusammenfassung.q10.toFixed(0)}</div>
+                </div>
+                <div className="card" style={{ gridColumn: "span 3" }}>
+                  <span className="card-kicker">Mittelwert</span>
+                  <div className="value-hero">{simulation.zusammenfassung.mean.toFixed(0)}</div>
+                </div>
+              </div>
+              <div style={{ height: 280, marginTop: "var(--space-4)" }}>
+                <Histogram values={simulation.verteilung} />
+              </div>
+            </>
           )}
         </div>
       )}

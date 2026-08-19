@@ -6,3 +6,6 @@ uvicorn[standard]>=0.32,<1
 # Image/venv verfügbar, damit sie ohne Zusatz-Setup laufen.
 pandas>=2.2,<3
 numpy>=1.26,<3
+
+# Kader-Solver (optimizer_squad_solver.py, MILP über den Spielerpool)
+PuLP>=2.8,<3

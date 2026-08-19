@@ -143,3 +143,22 @@ CREATE TABLE IF NOT EXISTS model_points_prediction (
   computed_at      TEXT NOT NULL,
   PRIMARY KEY (player_id, season_id)
 );
+
+-- Simulationsergebnisse (Bootstrap-Simulator, optimizer_simulator.py) --
+-- Hintergrundjob, Ergebnis gecacht statt im Request neu berechnet.
+CREATE TABLE IF NOT EXISTS simulation_lauf (
+  id           INTEGER PRIMARY KEY,
+  szenario_id  INTEGER REFERENCES szenario(id),
+  status       TEXT NOT NULL DEFAULT 'pending',  -- 'pending' | 'running' | 'done' | 'error'
+  n_seasons    INTEGER NOT NULL,
+  gestartet_am TEXT NOT NULL,
+  beendet_am   TEXT,
+  fehler       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS simulation_ergebnis (
+  simulation_lauf_id INTEGER NOT NULL REFERENCES simulation_lauf(id),
+  season_index       INTEGER NOT NULL,
+  gesamtpunkte       REAL NOT NULL,
+  PRIMARY KEY (simulation_lauf_id, season_index)
+);

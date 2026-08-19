@@ -127,6 +127,38 @@ export interface SzenarioDetail {
   spieler: SzenarioSpieler[];
 }
 
+export interface SolverSpieler {
+  player_id: string;
+  name: string | null;
+  position_2026: Position | null;
+  verein_2026: string | null;
+  market_value_2026: number | null;
+  predicted_points_2026: number | null;
+}
+
+export interface SolverVorschlag {
+  total_points: number;
+  total_cost: number;
+  spieler: SolverSpieler[];
+}
+
+export interface SimulationZusammenfassung {
+  n: number;
+  mean: number;
+  median: number;
+  q10: number;
+  q25: number;
+  q75: number;
+  min: number;
+  max: number;
+}
+
+export interface SimulationErgebnis {
+  simulation_lauf_id: number;
+  zusammenfassung: SimulationZusammenfassung;
+  verteilung: number[];
+}
+
 export interface Meldung {
   id: number;
   quelle: string;
@@ -265,6 +297,20 @@ export const api = {
       fetch(`/api/squad/scenarios/${szenarioId}/players/${playerId}`, { method: "DELETE" }).then((r) =>
         handle<{ status: string }>(r),
       ),
+    solve: (szenarioId: number, nAlternativen = 3) =>
+      fetch(`/api/squad/scenarios/${szenarioId}/solve${qs({ n_alternativen: nAlternativen })}`, {
+        method: "POST",
+      }).then((r) => handle<{ vorschlaege: SolverVorschlag[] }>(r)),
+    uebernehmen: (szenarioId: number, playerIds: string[]) =>
+      fetch(`/api/squad/scenarios/${szenarioId}/uebernehmen`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ player_ids: playerIds }),
+      }).then((r) => handle<{ status: string }>(r)),
+    simulieren: (szenarioId: number, nSeasons = 3000) =>
+      fetch(`/api/squad/scenarios/${szenarioId}/simulieren${qs({ n_seasons: nSeasons })}`, {
+        method: "POST",
+      }).then((r) => handle<SimulationErgebnis>(r)),
   },
   newsQueue: {
     liste: (status: "offen" | "erledigt") =>
