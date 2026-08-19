@@ -1,40 +1,57 @@
 import { useEffect, useState } from "react";
 import { api, eur, pct, POSITION_LABEL, type AnnotationTyp, type Spieler, type SpielerDetail } from "../api";
 import { Icon } from "../Icon";
+import { useAktiverEntwurf } from "../aktiverEntwurf";
+
+// Werkzeug ist bewusst auf Liga 1 (Bundesliga) eingeschränkt -- nur die
+// Bundesliga wird tatsächlich gespielt, siehe README.md.
+const LIGA = 1;
 
 export function SpielerPage() {
-  const [liga, setLiga] = useState(1);
   const [spieler, setSpieler] = useState<Spieler[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const { aktiv } = useAktiverEntwurf();
 
   useEffect(() => {
-    setSpieler(null);
-    setError(null);
     api.players
-      .liste(liga)
+      .liste(LIGA)
       .then((d) => setSpieler(d.spieler))
       .catch((e) => setError(e.message));
-  }, [liga]);
+  }, []);
+
+  const zumEntwurfHinzufuegen = async (s: Spieler, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!aktiv) {
+      setMeldung("Erst einen Kaderentwurf auf der Seite Kader anlegen oder auswählen.");
+      return;
+    }
+    try {
+      await api.squad.spielerHinzufuegen(aktiv.id, s.player_id);
+      setMeldung(`${s.name ?? s.player_id} → ${aktiv.name}`);
+    } catch (err) {
+      setMeldung(`Fehler: ${(err as Error).message}`);
+    }
+  };
 
   return (
     <div>
-      <div className="chip-row" style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)" }}>
-        {[1, 2, 3].map((l) => (
-          <button key={l} className="chip" aria-pressed={liga === l} onClick={() => setLiga(l)}>
-            Liga {l}
+      {meldung && (
+        <div className="card" style={{ marginBottom: "var(--space-3)", display: "flex", justifyContent: "space-between" }}>
+          <span>{meldung}</span>
+          <button className="btn-ghost" onClick={() => setMeldung(null)} aria-label="Schließen">
+            <Icon name="close" />
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
       <div className="card">
         <span className="card-kicker">Detail</span>
         <h3>Spielertabelle</h3>
         {error && <p className="error-state">Fehler: {error}</p>}
         {!error && spieler === null && <p className="empty-state">Lädt …</p>}
-        {spieler !== null && spieler.length === 0 && (
-          <p className="empty-state">Keine Spieler für Liga {liga} / Saison 2026 gefunden.</p>
-        )}
+        {spieler !== null && spieler.length === 0 && <p className="empty-state">Keine Spieler für Saison 2026 gefunden.</p>}
         {spieler !== null && spieler.length > 0 && (
           <table>
             <thead>
@@ -45,6 +62,7 @@ export function SpielerPage() {
                 <th className="num">Marktwert</th>
                 <th className="num">Punkte/Mio.</th>
                 <th className="num">Startelf-Quote</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -56,6 +74,16 @@ export function SpielerPage() {
                   <td className="num">{eur(s.market_value)}</td>
                   <td className="num">{s.punkte_pro_million != null ? s.punkte_pro_million.toFixed(1) : "–"}</td>
                   <td className="num">{pct(s.startelf_quote)}</td>
+                  <td>
+                    <button
+                      className="btn-ghost"
+                      title={aktiv ? `Zu „${aktiv.name}" hinzufügen` : "Erst einen Kaderentwurf anlegen"}
+                      aria-label={`${s.name ?? "Spieler"} zum Entwurf hinzufügen`}
+                      onClick={(e) => zumEntwurfHinzufuegen(s, e)}
+                    >
+                      <Icon name="add" />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -66,7 +94,7 @@ export function SpielerPage() {
         )}
       </div>
 
-      {selected && <SpielerDrawer playerId={selected} liga={liga} onClose={() => setSelected(null)} />}
+      {selected && <SpielerDrawer playerId={selected} liga={LIGA} onClose={() => setSelected(null)} />}
     </div>
   );
 }

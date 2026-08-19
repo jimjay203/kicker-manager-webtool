@@ -6,6 +6,7 @@ import { useSidebarCollapsed } from "./sidebarCollapsed";
 const TITEL: Record<string, string> = {
   "/spieler": "Spieler",
   "/kader": "Kader",
+  "/neulinge": "Neulinge",
   "/meldungen": "Meldungen",
   "/datenpflege": "Datenpflege",
 };

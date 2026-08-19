@@ -90,3 +90,41 @@ SELECT xp.kicker_player_id AS player_id, ups.season,
        xp.confidence AS xref_confidence
 FROM kicker.xref_player xp
 JOIN kicker.understat_player_season ups ON ups.understat_player_id = xp.understat_player_id;
+
+-- Normierte Punkte je Spieler-Saison -- dieselbe Regel-Korrektur wie
+-- price_residuals.normalized_points/starter_bonus/assist_bonus (Startelf-Bonus
+-- 2020 nur +2, Assist-Bonus 2020-2023 nur +1, PROJECT_CONTEXT.md 3.3), als
+-- View, damit die Seite "Neulinge" saisonübergreifend vergleichen kann ohne
+-- Python-Lauf. Dedupliziert Doppelzeilen (erste Mannschaft + Reserve im
+-- selben Jahr) -- niedrigere Liga gewinnt, wie price_residuals es tut.
+CREATE TEMP VIEW IF NOT EXISTS v_punkte_normiert AS
+SELECT ps.player_id, ps.season_id, s.liga, s.jahr, ps.team_id, ps.position,
+       ps.market_value, ps.herkunft,
+       (COALESCE(ps.rating_sum,0) - COALESCE(ps.rating_starter,0) - COALESCE(ps.rating_assists,0))
+         + COALESCE(ps.starter,0) * 4 + COALESCE(ps.assists,0) * 2 AS punkte_normiert
+FROM kicker.player_season ps
+JOIN kicker.season s ON s.season_id = ps.season_id
+WHERE ps.season_id = (
+  SELECT ps2.season_id FROM kicker.player_season ps2 JOIN kicker.season s2 ON s2.season_id = ps2.season_id
+  WHERE ps2.player_id = ps.player_id AND s2.jahr = s.jahr
+  ORDER BY s2.liga ASC LIMIT 1
+);
+
+-- Saisonübergänge (Saison N -> N+1), liga-unabhängig -- Grundlage der Seite
+-- "Neulinge". gleicher_verein/aufgestiegen/abgestiegen sind Rohsignale;
+-- welche Segment-Kombination als "Neuling" zählt wird im Router entschieden.
+CREATE TEMP VIEW IF NOT EXISTS v_uebergaenge AS
+SELECT
+  a.player_id, a.season_id AS season_id_von, b.season_id AS season_id_nach,
+  sa.liga AS liga_von, sa.jahr AS jahr_von, sb.liga AS liga_nach, sb.jahr AS jahr_nach,
+  a.team_id AS team_id_von, b.team_id AS team_id_nach,
+  b.position AS position, a.punkte_normiert AS punkte_von, b.punkte_normiert AS punkte_nach,
+  b.market_value AS marktwert_nach,
+  CASE WHEN a.team_id = b.team_id THEN 1 ELSE 0 END AS gleicher_verein,
+  CASE WHEN sa.liga > sb.liga THEN 1 ELSE 0 END AS aufgestiegen,
+  CASE WHEN sa.liga < sb.liga THEN 1 ELSE 0 END AS abgestiegen
+FROM v_punkte_normiert a
+JOIN kicker.season sa ON sa.season_id = a.season_id
+JOIN v_punkte_normiert b ON b.player_id = a.player_id
+JOIN kicker.season sb ON sb.season_id = b.season_id AND sb.jahr = sa.jahr + 1
+WHERE a.team_id IS NOT NULL AND b.team_id IS NOT NULL;

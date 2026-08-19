@@ -11,10 +11,12 @@ async function handle<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-function qs(params: Record<string, string | number | boolean | undefined>): string {
+function qs(params: Record<string, string | number | boolean | string[] | undefined>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined) p.append(k, String(v));
+    if (v === undefined) continue;
+    if (Array.isArray(v)) v.forEach((x) => p.append(k, x));
+    else p.append(k, String(v));
   }
   const s = p.toString();
   return s ? `?${s}` : "";
@@ -139,6 +141,47 @@ export interface IngestStatus {
   aktueller_lauf: { quelle: string | null; gestartet_am: string | null; status: string | null; meldung: string | null };
 }
 
+export interface Uebergang {
+  player_id: string;
+  name: string | null;
+  season_id_von: string;
+  season_id_nach: string;
+  liga_von: number;
+  team_id_von: string | null;
+  team_name_von: string | null;
+  team_id_nach: string | null;
+  team_name_nach: string | null;
+  position: Position;
+  punkte_von: number;
+  punkte_nach: number;
+  veraenderung_pct: number | null;
+  marktwert_nach: number | null;
+  einsatzquote_nach: number | null;
+  mit_klub_aufgestiegen: boolean;
+  individuell_aufgestiegen: boolean;
+  wechsel_intern: boolean;
+}
+
+export interface NeulingeListe {
+  n: number;
+  baseline_nach_position: Record<string, number>;
+  uebergaenge: Uebergang[];
+}
+
+export interface NeulingeKennzahlen {
+  neulinge: number;
+  avg_punkte_normiert: number | null;
+  avg_veraenderung_pct: number | null;
+  anteil_stammplatz: number | null;
+}
+
+export interface ZielvereinRanking {
+  team_id: string;
+  name: string | null;
+  n: number;
+  avg_punkte_nach: number;
+}
+
 // -- Client --------------------------------------------------------------
 
 export const api = {
@@ -201,6 +244,13 @@ export const api = {
     status: () => fetch("/api/ingest-status").then((r) => handle<IngestStatus>(r)),
     trigger: (quelle: string) =>
       fetch(`/api/ingest-status/trigger${qs({ quelle })}`, { method: "POST" }).then((r) => handle(r)),
+  },
+  neulinge: {
+    liste: (segment?: string[], position?: string[]) =>
+      fetch(`/api/neulinge${qs({ segment, position })}`).then((r) => handle<NeulingeListe>(r)),
+    kennzahlen: () => fetch("/api/neulinge/kennzahlen").then((r) => handle<NeulingeKennzahlen>(r)),
+    zielvereinRanking: () =>
+      fetch("/api/neulinge/zielverein-ranking").then((r) => handle<{ ranking: ZielvereinRanking[] }>(r)),
   },
   health: () => fetch("/api/health").then((r) => handle<{ status: string }>(r)),
 };

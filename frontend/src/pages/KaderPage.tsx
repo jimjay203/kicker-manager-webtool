@@ -1,70 +1,73 @@
 import { useEffect, useState } from "react";
 import { api, eur, POSITION_LABEL, type SzenarioDetail, type SzenarioKurz } from "../api";
+import { useAktiverEntwurf } from "../aktiverEntwurf";
+
+// Werkzeug ist bewusst auf Liga 1 (Bundesliga) eingeschränkt -- nur die
+// Bundesliga wird tatsächlich gespielt, siehe README.md.
+const LIGA = 1;
 
 export function KaderPage() {
-  const [liga, setLiga] = useState(1);
+  const { aktiv, setAktiv } = useAktiverEntwurf();
   const [szenarien, setSzenarien] = useState<SzenarioKurz[]>([]);
-  const [aktivId, setAktivId] = useState<number | null>(null);
   const [detail, setDetail] = useState<SzenarioDetail | null>(null);
   const [neuerName, setNeuerName] = useState("");
   const [spielerIdEingabe, setSpielerIdEingabe] = useState("");
 
   const szenarienLaden = () => {
-    api.squad.szenarien(liga).then((d) => {
+    api.squad.szenarien(LIGA).then((d) => {
       setSzenarien(d.szenarien);
-      if (!aktivId && d.szenarien.length > 0) setAktivId(d.szenarien[0].id);
+      if (!aktiv && d.szenarien.length > 0) setAktiv({ id: d.szenarien[0].id, name: d.szenarien[0].name });
     });
   };
 
   useEffect(() => {
-    setDetail(null);
-    setAktivId(null);
     szenarienLaden();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liga]);
+  }, []);
 
   useEffect(() => {
-    if (aktivId != null) api.squad.detail(aktivId).then(setDetail);
-  }, [aktivId]);
+    if (aktiv) api.squad.detail(aktiv.id).then(setDetail);
+    else setDetail(null);
+  }, [aktiv]);
 
   const anlegen = async () => {
     if (!neuerName) return;
-    const res = await api.squad.anlegen(neuerName, liga);
+    const res = await api.squad.anlegen(neuerName, LIGA);
+    const name = neuerName;
     setNeuerName("");
     szenarienLaden();
-    setAktivId(res.id);
+    setAktiv({ id: res.id, name });
   };
 
   const hinzufuegen = async () => {
-    if (!aktivId || !spielerIdEingabe) return;
-    await api.squad.spielerHinzufuegen(aktivId, spielerIdEingabe);
+    if (!aktiv || !spielerIdEingabe) return;
+    await api.squad.spielerHinzufuegen(aktiv.id, spielerIdEingabe);
     setSpielerIdEingabe("");
-    api.squad.detail(aktivId).then(setDetail);
+    api.squad.detail(aktiv.id).then(setDetail);
+    szenarienLaden();
   };
 
   const entfernen = async (playerId: string) => {
-    if (!aktivId) return;
-    await api.squad.spielerEntfernen(aktivId, playerId);
-    api.squad.detail(aktivId).then(setDetail);
+    if (!aktiv) return;
+    await api.squad.spielerEntfernen(aktiv.id, playerId);
+    api.squad.detail(aktiv.id).then(setDetail);
+    szenarienLaden();
   };
 
   return (
     <div>
-      <div style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)" }}>
-        {[1, 2, 3].map((l) => (
-          <button key={l} className="chip" aria-pressed={liga === l} onClick={() => setLiga(l)}>
-            Liga {l}
-          </button>
-        ))}
-      </div>
-
       <div className="card" style={{ marginBottom: "var(--space-4)" }}>
         <span className="card-kicker">Zustand</span>
         <h3>Kaderentwürfe</h3>
-        {szenarien.length === 0 && <p className="empty-state">Noch kein Kaderentwurf für Liga {liga}.</p>}
+        {szenarien.length === 0 && <p className="empty-state">Noch kein Kaderentwurf.</p>}
         <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap", marginTop: "var(--space-2)" }}>
           {szenarien.map((sz) => (
-            <button key={sz.id} className="chip" aria-pressed={aktivId === sz.id} onClick={() => setAktivId(sz.id)}>
+            <button
+              key={sz.id}
+              className="chip"
+              aria-pressed={aktiv?.id === sz.id}
+              onClick={() => setAktiv({ id: sz.id, name: sz.name })}
+            >
               {sz.name} ({sz.n_spieler})
             </button>
           ))}
@@ -102,7 +105,7 @@ export function KaderPage() {
             <input
               value={spielerIdEingabe}
               onChange={(e) => setSpielerIdEingabe(e.target.value)}
-              placeholder="Spieler-ID (pl-k...), siehe Seite Spieler"
+              placeholder="Spieler-ID (pl-k...), oder auf der Spieler-Seite direkt hinzufügen"
               style={{ flex: 1 }}
             />
             <button className="btn" onClick={hinzufuegen}>
