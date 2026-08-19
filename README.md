@@ -21,9 +21,10 @@ von Anfang an (mehr als zwei Ansichten), eigene Design-Sprache.
   technisch fehl. Diese Datei muss vor dem ersten Start vorhanden sein; sie
   wird von diesem Repo nie selbst erzeugt.
 - **`data/planner.db`** -- alles, was dieses Webtool selbst schreibt
-  (Annotationen, Meldungen, Kaderentwürfe, Modellvorhersagen). Entsteht beim
-  ersten Start automatisch (`db.init_db()`), ist jederzeit ohne Datenverlust
-  an der Ingest-Seite wegwerfbar.
+  (Annotationen, Meldungen, Kaderentwürfe, Modellvorhersagen,
+  Simulationsläufe). Entsteht beim ersten Start automatisch
+  (`db.init_db()`), ist jederzeit ohne Datenverlust an der Ingest-Seite
+  wegwerfbar.
 
 Kennzahlen-Views (`views.sql`) verbinden beide Dateien zur Abfragezeit als
 `TEMP VIEW` -- nie als persistente View, siehe Kommentar in `db.py` für die
@@ -59,7 +60,9 @@ gebautes Frontend aus einem Prozess. `./data` wird als Volume gemountet;
 
 ```bash
 # Preisresiduen + Punkteprognose (Batch-Jobs, schreiben CSV nach exports/
-# UND nach planner.db, Tabellen model_price_prediction/model_points_prediction)
+# UND nach planner.db, Tabellen model_price_prediction/model_points_prediction --
+# Voraussetzung für Residuum/Prognose auf der Spielerseite und für den
+# Kaderbau-Solver)
 python3 analysis_price_residuals.py
 python3 analysis_points_forecast.py
 ```
@@ -72,17 +75,21 @@ schema_planner.sql           Schema von planner.db
 views.sql                    Kennzahlen als TEMP VIEWs (PROJECT_CONTEXT.md Abschnitt 8)
 analysis_price_residuals.py  Preisresiduen -- log-log-OLS je Liga
 analysis_points_forecast.py  Punkteprognose -- log-log-OLS je Zielliga
+optimizer_squad_solver.py    Kader-MILP (PuLP) -- budget-/quotenbeschränkt, n Alternativen
+optimizer_simulator.py       Bootstrap-Simulator -- beste zulässige Elf je simuliertem Spieltag
 backend/
   main.py                    App-Setup, Router-Registrierung, GET /api/health, StaticFiles
   requirements.txt
   Dockerfile                 Multi-Stage: Node baut frontend/dist, Python liefert aus
   routers/
     players.py               Spielertabelle inkl. Kennzahlen-Views (v_kaufliste)
-    squad.py                 Kader-Editor: CRUD auf Szenarien
+    squad.py                 Kader-Editor: CRUD, Solver-Vorschlag, Simulation
     annotations.py           Kapitäne/Schützen/Talente etc.
     neulinge.py               Wie performen Aufsteiger/Neuzugänge in der Bundesliga?
-    ingest_status.py          Datenpflege: letzter Abruf je Quelle, Trigger-Platzhalter
-    news_queue.py              Meldungen-Prüfliste (LigaInsider)
+    vereine.py                 Weiße-Weste-Quote, Tore, xGA, xpts-Differenz je Verein
+    ingest_status.py            Datenpflege: Quellen, Regelprüfung, Modellgüte, Trigger-Platzhalter
+    news_queue.py                 Meldungen-Prüfliste (LigaInsider)
+    spieltag.py                    Platzhalter, erst ab Saisonstart 28.08.2026 nutzbar
 frontend/
   src/
     api.ts                    Typisierte fetch()-Wrapper + Formatierhelfer
@@ -91,19 +98,30 @@ frontend/
     aktiverEntwurf.ts            Aktiver Kaderentwurf über Seiten hinweg (localStorage)
     useCssVar.ts                 CSS-Custom-Property zur Laufzeit lesen (für Chart.js)
     Icon.tsx                      Material-Symbols-Icon (self-hosted, keine CDN)
-    charts/                        ScatterChart, HorizontalBarChart (Chart.js)
+    charts/                        ScatterChart, HorizontalBarChart, Histogram (Chart.js)
     Sidebar.tsx / TopBar.tsx / Layout.tsx
-    pages/                          Spieler, Kader, Neulinge, Meldungen, Datenpflege (react-router)
+    pages/                          Spieler, Kader, Spieltag, Neulinge, Vereine, Meldungen,
+                                     Datenpflege (react-router)
 data/                         kicker.db, planner.db -- nie versioniert (.gitignore)
 ```
 
 ## Stand & Ausbau
 
-Ziel ist die vollständige Ablösung von `kicker-manager`. Bereits portiert:
-Spielertabelle mit Preisresiduum/Punkteprognose, Kader-Editor mit "Zum
-Entwurf hinzufügen", Annotationen, Seite "Neulinge" (Aufsteiger-/
-Neuzugangsanalyse). Noch offen, in Reihenfolge der Priorität: Seite
-"Vereine", Kaderbau-Solver + Bootstrap-Simulator (`kmgr.optimizer.*`),
-Seite "Datenstand"/Regelprüfung, LigaInsider-Scraper, kicker-/
-understat-Ingest (niedrigste Priorität -- `data/kicker.db` ist bereits
-vollständig befüllt, kein akuter Funktionsverlust).
+Ziel ist die vollständige Ablösung von `kicker-manager`. Alle sieben Seiten
+sind portiert und mit echten Daten verifiziert: Spielertabelle mit
+Preisresiduum/Punkteprognose, Kader-Editor mit Solver-Vorschlag (MILP) und
+Bootstrap-Simulation, "Zum Entwurf hinzufügen" direkt aus der
+Spielertabelle, Annotationen, Seite "Neulinge" (Aufsteiger-/
+Neuzugangsanalyse), Seite "Vereine", Datenpflege inkl. Regelprüfung und
+Modellgüte, Spieltag-Platzhalter.
+
+Noch offen, in Reihenfolge der Priorität:
+
+1. **LigaInsider-Scraper** -- die Meldungen-Prüfliste (`news_queue.py`) ist
+   funktional fertig (Bestätigen/Ablehnen schreibt nachweislich nach
+   `annotation`), bekommt aber ohne Scraper keine Daten. Sammeln/Extrahieren/
+   Vorschlagen (PROJECT_CONTEXT.md 5.1) fehlen noch.
+2. **kicker-/understat-Ingest** -- niedrigste Priorität, weil `data/kicker.db`
+   bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und kein akuter
+   Funktionsverlust besteht. Wird erst relevant, sobald neue Spieltage
+   nachgezogen werden müssen.
