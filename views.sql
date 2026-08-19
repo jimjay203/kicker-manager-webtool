@@ -128,3 +128,48 @@ JOIN kicker.season sa ON sa.season_id = a.season_id
 JOIN v_punkte_normiert b ON b.player_id = a.player_id
 JOIN kicker.season sb ON sb.season_id = b.season_id AND sb.jahr = sa.jahr + 1
 WHERE a.team_id IS NOT NULL AND b.team_id IS NOT NULL;
+
+-- Findet die tatsächliche Vorsaison eines Spielers, liga-unabhängig (ein
+-- Join über gleiche Liga fände sie für Ligawechsler/Aufsteiger nie). Gleicher
+-- Tie-Break wie v_punkte_normiert: bei zwei Zeilen im selben Jahr gewinnt die
+-- niedrigere Liga.
+CREATE TEMP VIEW IF NOT EXISTS v_vorsaison AS
+SELECT ps.player_id, ps.season_id,
+       (SELECT ps2.season_id FROM kicker.player_season ps2
+        JOIN kicker.season s2 ON s2.season_id = ps2.season_id
+        WHERE ps2.player_id = ps.player_id AND s2.jahr = s.jahr - 1
+        ORDER BY s2.liga ASC LIMIT 1) AS vorsaison_season_id
+FROM kicker.player_season ps JOIN kicker.season s ON s.season_id = ps.season_id;
+
+-- Kaufliste: verbindet die Modell-Jobs (model_price_prediction/
+-- model_points_prediction, planner.db) mit den deskriptiven Views oben. Eine
+-- Definition -- Backend liest nur von hier, nie eigenes SQL parallel dazu.
+--
+-- Ausfallgründe, xG-Differenz und Einsatzsicherheit beziehen sich bewusst auf
+-- die tatsächliche VORSAISON (liga-unabhängig über v_vorsaison) -- das ist
+-- das Risikosignal für die Kaufentscheidung einer noch kaum gespielten
+-- Zielsaison, nicht die (kaum aussagekräftige) laufende Saison selbst.
+CREATE TEMP VIEW IF NOT EXISTS v_kaufliste AS
+SELECT ps.player_id, ps.season_id, s.liga, s.jahr, ps.position, ps.team_id, t.name AS team_name,
+       COALESCE(p.display_long_name, p.first_name || ' ' || p.last_name, p.display_name) AS name,
+       CAST((julianday('now') - julianday(p.birthday)) / 365.25 AS INTEGER) AS age,
+       ps.market_value,
+       mpp.predicted_price, mpp.residual_pct,
+       mppo.predicted_points, mppo.hat_vorsaison,
+       CASE WHEN ps.market_value > 0 THEN mppo.predicted_points * 1.0 / (ps.market_value / 1000000.0) END AS punkte_pro_million,
+       es.startelf_quote, es.einsatzquote,
+       ag.verletzung, ag.sperre, ag.sonstige,
+       xg.goals_above_xg,
+       ps_vor.herkunft AS vorsaison_herkunft,
+       ps_vor.source_fetched_at AS vorsaison_source_fetched_at
+FROM kicker.player_season ps
+JOIN kicker.season s ON s.season_id = ps.season_id
+JOIN kicker.player p ON p.player_id = ps.player_id
+LEFT JOIN kicker.team t ON t.team_id = ps.team_id
+LEFT JOIN model_price_prediction mpp ON mpp.player_id = ps.player_id AND mpp.season_id = ps.season_id
+LEFT JOIN model_points_prediction mppo ON mppo.player_id = ps.player_id AND mppo.season_id = ps.season_id
+LEFT JOIN v_vorsaison vs ON vs.player_id = ps.player_id AND vs.season_id = ps.season_id
+LEFT JOIN kicker.player_season ps_vor ON ps_vor.player_id = ps.player_id AND ps_vor.season_id = vs.vorsaison_season_id
+LEFT JOIN v_ausfallgruende ag ON ag.player_id = ps.player_id AND ag.season_id = vs.vorsaison_season_id
+LEFT JOIN v_xg_differenz xg ON xg.player_id = ps.player_id AND xg.season = s.jahr - 1
+LEFT JOIN v_einsatzsicherheit es ON es.player_id = ps.player_id AND es.season_id = vs.vorsaison_season_id;

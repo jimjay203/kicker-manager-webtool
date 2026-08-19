@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, eur, pct, POSITION_LABEL, type AnnotationTyp, type Spieler, type SpielerDetail } from "../api";
+import { api, eur, pct, POSITION_LABEL, type AnnotationTyp, type Spieler, type SpielerDetail, type SpielerKennzahlen } from "../api";
 import { Icon } from "../Icon";
 import { useAktiverEntwurf } from "../aktiverEntwurf";
 
@@ -9,6 +9,7 @@ const LIGA = 1;
 
 export function SpielerPage() {
   const [spieler, setSpieler] = useState<Spieler[] | null>(null);
+  const [kennzahlen, setKennzahlen] = useState<SpielerKennzahlen | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [meldung, setMeldung] = useState<string | null>(null);
@@ -19,6 +20,7 @@ export function SpielerPage() {
       .liste(LIGA)
       .then((d) => setSpieler(d.spieler))
       .catch((e) => setError(e.message));
+    api.players.kennzahlen(LIGA).then(setKennzahlen);
   }, []);
 
   const zumEntwurfHinzufuegen = async (s: Spieler, e: React.MouseEvent) => {
@@ -35,6 +37,12 @@ export function SpielerPage() {
     }
   };
 
+  const rekonstruiert = (spieler ?? []).filter((s) => s.vorsaison_herkunft === "abgeleitet");
+  const rekonstruiertStand = rekonstruiert.reduce<string | null>((latest, s) => {
+    const t = s.vorsaison_source_fetched_at;
+    return t && (!latest || t > latest) ? t : latest;
+  }, null);
+
   return (
     <div>
       {meldung && (
@@ -45,6 +53,32 @@ export function SpielerPage() {
           </button>
         </div>
       )}
+
+      <div className="grid" style={{ marginBottom: "var(--space-4)" }}>
+        <div className="card" style={{ gridColumn: "span 3" }}>
+          <span className="card-kicker">Zustand</span>
+          <h3>Kandidaten</h3>
+          <div className="value-hero">{kennzahlen?.kandidaten ?? "–"}</div>
+        </div>
+        <div className="card" style={{ gridColumn: "span 3" }}>
+          <span className="card-kicker">Zustand</span>
+          <h3>Median-Residuum</h3>
+          <div className="value-hero">{pct(kennzahlen?.median_residuum ?? null)}</div>
+        </div>
+        <div className="card" style={{ gridColumn: "span 3" }}>
+          <span className="card-kicker">Zustand</span>
+          <h3>Unterbewertet</h3>
+          <div className="value-hero">
+            {kennzahlen?.unterbewertet ?? "–"}
+            <span className="unit">≤ −20 %</span>
+          </div>
+        </div>
+        <div className="card" style={{ gridColumn: "span 3" }}>
+          <span className="card-kicker">Zustand</span>
+          <h3>Ø Prognosepunkte</h3>
+          <div className="value-hero">{kennzahlen?.avg_prognosepunkte != null ? kennzahlen.avg_prognosepunkte.toFixed(0) : "–"}</div>
+        </div>
+      </div>
 
       <div className="card">
         <span className="card-kicker">Detail</span>
@@ -59,9 +93,14 @@ export function SpielerPage() {
                 <th>Name</th>
                 <th>Verein</th>
                 <th>Position</th>
+                <th className="num">Alter</th>
                 <th className="num">Marktwert</th>
+                <th className="num">Residuum %</th>
+                <th className="num">Prognosepunkte</th>
                 <th className="num">Punkte/Mio.</th>
                 <th className="num">Startelf-Quote</th>
+                <th className="num">Ausfälle (Vorj.)</th>
+                <th>Tags</th>
                 <th></th>
               </tr>
             </thead>
@@ -71,9 +110,17 @@ export function SpielerPage() {
                   <td>{s.name ?? "–"}</td>
                   <td>{s.team_name ?? "–"}</td>
                   <td>{s.position ? POSITION_LABEL[s.position] : "–"}</td>
+                  <td className="num">{s.age ?? "–"}</td>
                   <td className="num">{eur(s.market_value)}</td>
+                  <td className="num">{pct(s.residual_pct)}</td>
+                  <td className="num">{s.predicted_points != null ? s.predicted_points.toFixed(0) : "–"}</td>
                   <td className="num">{s.punkte_pro_million != null ? s.punkte_pro_million.toFixed(1) : "–"}</td>
                   <td className="num">{pct(s.startelf_quote)}</td>
+                  <td className="num">{s.verletzung ?? 0}V / {s.sperre ?? 0}S</td>
+                  <td>
+                    {!s.hat_vorsaison && <span className="tag warn">ohne Vorsaison</span>}
+                    {s.vorsaison_herkunft === "abgeleitet" && <span className="tag neutral">Vorsaison rekonstruiert</span>}
+                  </td>
                   <td>
                     <button
                       className="btn-ghost"
@@ -91,6 +138,13 @@ export function SpielerPage() {
         )}
         {spieler !== null && spieler.length > 100 && (
           <p className="footnote">{spieler.length - 100} weitere Spieler nicht angezeigt (Grundgerüst, kein „Mehr laden" implementiert).</p>
+        )}
+        {rekonstruiert.length > 0 && (
+          <p className="footnote">
+            „Vorsaison rekonstruiert": Startelf-Quote und Ausfallgründe von {rekonstruiert.length} Spielern aus Spieltagsdaten
+            abgeleitet, weil die kicker-Saisondatei den Vorjahresverein bei Ligawechslern nicht listet. Rekonstruiert am{" "}
+            {rekonstruiertStand ? new Date(rekonstruiertStand).toLocaleString("de-DE") : "–"}.
+          </p>
         )}
       </div>
 
@@ -139,8 +193,8 @@ function SpielerDrawer({ playerId, liga, onClose }: { playerId: string; liga: nu
       {detail && (
         <>
           <p className="footnote">
-            {detail.team_name} · {detail.position ? POSITION_LABEL[detail.position] : "–"} ·{" "}
-            {detail.herkunft === "abgeleitet" ? "Vorsaison rekonstruiert" : "Vorsaison aus Quelle"}
+            {detail.team_name} · {detail.position ? POSITION_LABEL[detail.position] : "–"} · Marktwert {eur(detail.market_value)}
+            {detail.predicted_price != null && <> · Preisprognose {eur(detail.predicted_price)} ({pct(detail.residual_pct)})</>}
           </p>
           <table>
             <thead>

@@ -1,2 +1,8 @@
 fastapi>=0.115,<1
 uvicorn[standard]>=0.32,<1
+
+# Für die Analyse-Batchläufe im Repo-Root (analysis_price_residuals.py,
+# analysis_points_forecast.py) -- keine Web-Abhängigkeiten, aber im selben
+# Image/venv verfügbar, damit sie ohne Zusatz-Setup laufen.
+pandas>=2.2,<3
+numpy>=1.26,<3

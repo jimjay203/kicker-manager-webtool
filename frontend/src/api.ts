@@ -35,10 +35,28 @@ export interface Spieler {
   team_id: string | null;
   team_name: string | null;
   name: string | null;
+  age: number | null;
   market_value: number | null;
+  predicted_price: number | null;
+  residual_pct: number | null;
+  predicted_points: number | null;
+  hat_vorsaison: 0 | 1 | null;
   punkte_pro_million: number | null;
   startelf_quote: number | null;
   einsatzquote: number | null;
+  verletzung: number | null;
+  sperre: number | null;
+  sonstige: number | null;
+  goals_above_xg: number | null;
+  vorsaison_herkunft: "payload" | "abgeleitet" | null;
+  vorsaison_source_fetched_at: string | null;
+}
+
+export interface SpielerKennzahlen {
+  kandidaten: number;
+  median_residuum: number | null;
+  unterbewertet: number;
+  avg_prognosepunkte: number | null;
 }
 
 export interface SpielerListe {
@@ -64,11 +82,6 @@ export interface Annotation {
 
 export interface SpielerDetail extends Spieler {
   birthday: string | null;
-  herkunft: string;
-  verletzung: number | null;
-  sperre: number | null;
-  sonstige: number | null;
-  goals_above_xg: number | null;
   punkte_historie: { jahr: number; rating_sum: number | null; market_value: number | null }[];
   annotationen: Annotation[];
 }
@@ -188,6 +201,8 @@ export const api = {
   players: {
     liste: (liga: number, saison = 2026) =>
       fetch(`/api/players${qs({ liga, saison })}`).then((r) => handle<SpielerListe>(r)),
+    kennzahlen: (liga: number, saison = 2026) =>
+      fetch(`/api/players/kennzahlen${qs({ liga, saison })}`).then((r) => handle<SpielerKennzahlen>(r)),
     detail: (playerId: string, liga: number, saison = 2026) =>
       fetch(`/api/players/${playerId}${qs({ liga, saison })}`).then((r) => handle<SpielerDetail>(r)),
   },

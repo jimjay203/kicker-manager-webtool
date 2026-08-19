@@ -119,3 +119,27 @@ CREATE TABLE IF NOT EXISTS szenario_spieler (
   player_id   TEXT NOT NULL,
   PRIMARY KEY (szenario_id, player_id)
 );
+
+-- Ergebnisse der Analyse-Batchläufe (analysis_price_residuals.py,
+-- analysis_points_forecast.py) -- Regressionen, kein reines SQL-Aggregat,
+-- deshalb als Python-Job vorberechnet und hier gecacht, statt bei jeder
+-- Anfrage neu gefittet zu werden.
+CREATE TABLE IF NOT EXISTS model_price_prediction (
+  player_id      TEXT NOT NULL,
+  season_id      TEXT NOT NULL,
+  predicted_price REAL,
+  residual_pct   REAL,
+  model_r2       REAL,
+  computed_at    TEXT NOT NULL,
+  PRIMARY KEY (player_id, season_id)
+);
+
+CREATE TABLE IF NOT EXISTS model_points_prediction (
+  player_id        TEXT NOT NULL,
+  season_id        TEXT NOT NULL,
+  predicted_points REAL,
+  hat_vorsaison    INTEGER,
+  model_r2         REAL,
+  computed_at      TEXT NOT NULL,
+  PRIMARY KEY (player_id, season_id)
+);
