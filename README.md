@@ -65,6 +65,14 @@ gebautes Frontend aus einem Prozess. `./data` wird als Volume gemountet;
 # Kaderbau-Solver)
 python3 analysis_price_residuals.py
 python3 analysis_points_forecast.py
+
+# LigaInsider-Pipeline (vier Stufen, PROJECT_CONTEXT.md 5.1) -- Sammeln
+# und Extrahieren als eigene Skripte, Bestätigen zusätzlich über die API
+# (Seite "Meldungen")
+python3 ligainsider_scraper.py --liga 1
+python3 ligainsider_extract.py --liga 1
+python3 ligainsider_confirm.py --list
+python3 ligainsider_confirm.py --accept <meldung_id> --player pl-k...
 ```
 
 ## Struktur
@@ -77,6 +85,9 @@ analysis_price_residuals.py  Preisresiduen -- log-log-OLS je Liga
 analysis_points_forecast.py  Punkteprognose -- log-log-OLS je Zielliga
 optimizer_squad_solver.py    Kader-MILP (PuLP) -- budget-/quotenbeschränkt, n Alternativen
 optimizer_simulator.py       Bootstrap-Simulator -- beste zulässige Elf je simuliertem Spieltag
+ligainsider_scraper.py       Sammeln -- Rohpayload nach planner.raw_payload
+ligainsider_extract.py       Extrahieren + Vorschlagen -- Zeilen nach planner.meldung
+ligainsider_confirm.py       Bestätigen -- suggest_matches()/accept(), von news_queue.py genutzt
 backend/
   main.py                    App-Setup, Router-Registrierung, GET /api/health, StaticFiles
   requirements.txt
@@ -108,20 +119,17 @@ data/                         kicker.db, planner.db -- nie versioniert (.gitigno
 ## Stand & Ausbau
 
 Ziel ist die vollständige Ablösung von `kicker-manager`. Alle sieben Seiten
-sind portiert und mit echten Daten verifiziert: Spielertabelle mit
-Preisresiduum/Punkteprognose, Kader-Editor mit Solver-Vorschlag (MILP) und
-Bootstrap-Simulation, "Zum Entwurf hinzufügen" direkt aus der
-Spielertabelle, Annotationen, Seite "Neulinge" (Aufsteiger-/
-Neuzugangsanalyse), Seite "Vereine", Datenpflege inkl. Regelprüfung und
-Modellgüte, Spieltag-Platzhalter.
+sind portiert und mit echten Daten (Docker-Container, `docker compose up`)
+verifiziert: Spielertabelle mit Preisresiduum/Punkteprognose, Kader-Editor
+mit Solver-Vorschlag (MILP) und Bootstrap-Simulation, "Zum Entwurf
+hinzufügen" direkt aus der Spielertabelle, Annotationen, Seite "Neulinge"
+(Aufsteiger-/Neuzugangsanalyse), Seite "Vereine", Datenpflege inkl.
+Regelprüfung und Modellgüte, Spieltag-Platzhalter, LigaInsider-Pipeline
+(Sammeln/Extrahieren/Vorschlagen/Bestätigen, gegen die echte Seite
+getestet).
 
-Noch offen, in Reihenfolge der Priorität:
-
-1. **LigaInsider-Scraper** -- die Meldungen-Prüfliste (`news_queue.py`) ist
-   funktional fertig (Bestätigen/Ablehnen schreibt nachweislich nach
-   `annotation`), bekommt aber ohne Scraper keine Daten. Sammeln/Extrahieren/
-   Vorschlagen (PROJECT_CONTEXT.md 5.1) fehlen noch.
-2. **kicker-/understat-Ingest** -- niedrigste Priorität, weil `data/kicker.db`
-   bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und kein akuter
-   Funktionsverlust besteht. Wird erst relevant, sobald neue Spieltage
-   nachgezogen werden müssen.
+Noch offen: **kicker-/understat-Ingest** -- niedrigste Priorität, weil
+`data/kicker.db` bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und
+kein akuter Funktionsverlust besteht. Wird erst relevant, sobald neue
+Spieltage nachgezogen werden müssen; bis dahin bleibt `kicker.db` aus dem
+`kicker-manager`-Repo einzuspielen (siehe "Setup" oben).
