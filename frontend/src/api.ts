@@ -1,0 +1,235 @@
+// Typisierte fetch()-Wrapper für alle Backend-Endpoints, plus geteilte
+// Formatierhelfer. Alle Aufrufe sind relative fetch('/api/...') -- im
+// Produktivbetrieb same-origin (FastAPI liefert auch das Frontend aus), in
+// der Entwicklung über den Vite-Proxy (vite.config.ts).
+
+async function handle<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+function qs(params: Record<string, string | number | boolean | undefined>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) p.append(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+// -- Typen -------------------------------------------------------------
+
+export type Position = "GOALKEEPER" | "DEFENDER" | "MIDFIELDER" | "FORWARD";
+
+export interface Spieler {
+  player_id: string;
+  season_id: string;
+  liga: number;
+  jahr: number;
+  position: Position | null;
+  team_id: string | null;
+  team_name: string | null;
+  name: string | null;
+  market_value: number | null;
+  punkte_pro_million: number | null;
+  startelf_quote: number | null;
+  einsatzquote: number | null;
+}
+
+export interface SpielerListe {
+  season_id: string;
+  liga: number;
+  n: number;
+  spieler: Spieler[];
+}
+
+export interface Annotation {
+  id: number;
+  entity_typ: string;
+  entity_id: string;
+  schluessel: string;
+  wert: string | null;
+  konfidenz: number | null;
+  gueltig_ab: string;
+  gueltig_bis: string | null;
+  quelle: string | null;
+  notiz: string | null;
+  erfasst_am: string;
+}
+
+export interface SpielerDetail extends Spieler {
+  birthday: string | null;
+  herkunft: string;
+  verletzung: number | null;
+  sperre: number | null;
+  sonstige: number | null;
+  goals_above_xg: number | null;
+  punkte_historie: { jahr: number; rating_sum: number | null; market_value: number | null }[];
+  annotationen: Annotation[];
+}
+
+export interface AnnotationTyp {
+  schluessel: string;
+  entity_typ: string;
+  wertebereich: string | null;
+  ist_fakt: number;
+  beschreibung: string | null;
+}
+
+export interface SzenarioKurz {
+  id: number;
+  name: string;
+  season_id: string;
+  notiz: string | null;
+  erstellt_am: string;
+  n_spieler: number;
+}
+
+export interface SzenarioSpieler {
+  player_id: string;
+  name: string | null;
+  position: Position | null;
+  team_id: string | null;
+  team_name: string | null;
+  market_value: number | null;
+}
+
+export type Quotenbelegung = Record<Position, number>;
+
+export interface SzenarioDetail {
+  id: number;
+  name: string;
+  season_id: string;
+  liga: number;
+  budget: number;
+  kosten: number;
+  restbudget: number;
+  quoten: Quotenbelegung;
+  belegt: Quotenbelegung;
+  spieler: SzenarioSpieler[];
+}
+
+export interface Meldung {
+  id: number;
+  quelle: string;
+  externe_id: string | null;
+  veroeffentlicht: string | null;
+  abgerufen_am: string;
+  player_extern: string | null;
+  spieler_name: string | null;
+  team_extern: string | null;
+  status_code: string | null;
+  grund: string | null;
+  rohtext: string | null;
+  verarbeitet: number;
+  annotation_id: number | null;
+}
+
+export interface QuellenStatus {
+  quelle: string;
+  letzter_abruf: string | null;
+  n_abrufe: number;
+}
+
+export interface IngestStatus {
+  quellen: QuellenStatus[];
+  aktueller_lauf: { quelle: string | null; gestartet_am: string | null; status: string | null; meldung: string | null };
+}
+
+// -- Client --------------------------------------------------------------
+
+export const api = {
+  players: {
+    liste: (liga: number, saison = 2026) =>
+      fetch(`/api/players${qs({ liga, saison })}`).then((r) => handle<SpielerListe>(r)),
+    detail: (playerId: string, liga: number, saison = 2026) =>
+      fetch(`/api/players/${playerId}${qs({ liga, saison })}`).then((r) => handle<SpielerDetail>(r)),
+  },
+  annotations: {
+    typen: () => fetch("/api/annotations/types").then((r) => handle<{ typen: AnnotationTyp[] }>(r)),
+    liste: (entityTyp: string, entityId: string) =>
+      fetch(`/api/annotations${qs({ entity_typ: entityTyp, entity_id: entityId })}`).then((r) =>
+        handle<{ annotationen: Annotation[] }>(r),
+      ),
+    speichern: (eingabe: {
+      entity_typ: string; entity_id: string; schluessel: string;
+      wert?: string; konfidenz?: number; quelle?: string; notiz?: string;
+    }) =>
+      fetch("/api/annotations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(eingabe),
+      }).then((r) => handle<{ status: string; gueltig_ab: string }>(r)),
+  },
+  squad: {
+    szenarien: (liga: number, saison = 2026) =>
+      fetch(`/api/squad/scenarios${qs({ liga, saison })}`).then((r) =>
+        handle<{ season_id: string; szenarien: SzenarioKurz[] }>(r),
+      ),
+    anlegen: (name: string, liga: number, saison = 2026) =>
+      fetch("/api/squad/scenarios", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, liga, saison }),
+      }).then((r) => handle<{ id: number; season_id: string }>(r)),
+    detail: (id: number) => fetch(`/api/squad/scenarios/${id}`).then((r) => handle<SzenarioDetail>(r)),
+    spielerHinzufuegen: (szenarioId: number, playerId: string) =>
+      fetch(`/api/squad/scenarios/${szenarioId}/players/${playerId}`, { method: "POST" }).then((r) =>
+        handle<{ status: string }>(r),
+      ),
+    spielerEntfernen: (szenarioId: number, playerId: string) =>
+      fetch(`/api/squad/scenarios/${szenarioId}/players/${playerId}`, { method: "DELETE" }).then((r) =>
+        handle<{ status: string }>(r),
+      ),
+  },
+  newsQueue: {
+    liste: (status: "offen" | "erledigt") =>
+      fetch(`/api/news-queue${qs({ status })}`).then((r) => handle<{ n: number; meldungen: Meldung[] }>(r)),
+    bestaetigen: (meldungId: number, playerId: string) =>
+      fetch(`/api/news-queue/${meldungId}/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ player_id: playerId }),
+      }).then((r) => handle<{ status: string; annotation_id: number }>(r)),
+    ablehnen: (meldungId: number) =>
+      fetch(`/api/news-queue/${meldungId}/reject`, { method: "POST" }).then((r) => handle<{ status: string }>(r)),
+  },
+  ingestStatus: {
+    status: () => fetch("/api/ingest-status").then((r) => handle<IngestStatus>(r)),
+    trigger: (quelle: string) =>
+      fetch(`/api/ingest-status/trigger${qs({ quelle })}`, { method: "POST" }).then((r) => handle(r)),
+  },
+  health: () => fetch("/api/health").then((r) => handle<{ status: string }>(r)),
+};
+
+// -- Formatierhelfer -------------------------------------------------------
+
+export function eur(v: number | null): string {
+  if (v == null) return "–";
+  return `${(v / 1_000_000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Mio. €`;
+}
+
+export function pct(v: number | null): string {
+  if (v == null) return "–";
+  return `${(v * 100).toFixed(0)} %`;
+}
+
+export function num(v: number | null, digits = 1): string {
+  if (v == null) return "–";
+  return v.toLocaleString("de-DE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export function datum(iso: string | null): string {
+  if (!iso) return "–";
+  return new Date(iso).toLocaleString("de-DE");
+}
+
+export const POSITION_LABEL: Record<Position, string> = {
+  GOALKEEPER: "TW",
+  DEFENDER: "ABW",
+  MIDFIELDER: "MIT",
+  FORWARD: "STU",
+};

@@ -1,0 +1,13 @@
+services:
+  webtool:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - KICKER_DB_PATH=/app/data/kicker.db
+      - PLANNER_DB_PATH=/app/data/planner.db
+      - TZ=Europe/Berlin
