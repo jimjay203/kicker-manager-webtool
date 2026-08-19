@@ -1,4 +1,6 @@
-"""Datenpflege -- letzter Abruf je Quelle, Trigger als Hintergrundtask.
+"""Datenpflege -- Kann ich den Zahlen trauen? Letzter Abruf je Quelle,
+Regelprüfung (Punktesystem-Konstanten je Saison), Modellgüte
+(Preisresiduen/Punkteprognose), Trigger als Hintergrundtask.
 
 Die eigentlichen Ingest-Läufe (kicker, understat, LigaInsider) sind nicht
 Teil dieses Auftrags -- die Pipeline lebt in einem separaten Repo (siehe
@@ -57,3 +59,54 @@ def trigger(quelle: str):
         ),
     )
     return _letzter_trigger
+
+
+@router.get("/regelpruefung")
+def regelpruefung():
+    """Punktesystem-Konstanten je Saison und Liga -- die historisch belegten
+    Brüche (Startelf-Bonus 2020 nur +2, Assist-Bonus bis 2023 nur +1, siehe
+    PROJECT_CONTEXT.md 3.3) sind erwartet, keine Regelverstöße."""
+    conn = db.get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT s.liga, s.jahr,
+                   GROUP_CONCAT(DISTINCT pm.pts_starter) AS starter_bonus,
+                   GROUP_CONCAT(DISTINCT pm.pts_assists / NULLIF(pm.assists, 0)) AS assist_bonus
+            FROM kicker.player_match pm
+            JOIN kicker.match m ON m.match_id = pm.match_id
+            JOIN kicker.season s ON s.season_id = m.season_id
+            GROUP BY s.liga, s.jahr ORDER BY s.liga, s.jahr
+            """
+        ).fetchall()
+        verstoesse = conn.execute(
+            """
+            SELECT s.liga, s.jahr, COUNT(*) AS n
+            FROM kicker.player_match pm
+            JOIN kicker.match m ON m.match_id = pm.match_id
+            JOIN kicker.season s ON s.season_id = m.season_id
+            WHERE pm.grade IS NOT NULL AND pm.pts_grade <> (350 - pm.grade) * 4 / 100
+            GROUP BY s.liga, s.jahr ORDER BY s.liga, s.jahr
+            """
+        ).fetchall()
+        return {
+            "konstanten_je_saison": [dict(r) for r in rows],
+            "notenformel_verstoesse": [dict(r) for r in verstoesse],
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/modellguete")
+def modellguete():
+    conn = db.get_connection()
+    try:
+        preis = conn.execute(
+            "SELECT season_id, model_r2, computed_at, COUNT(*) AS n FROM model_price_prediction GROUP BY season_id, model_r2, computed_at"
+        ).fetchall()
+        punkte = conn.execute(
+            "SELECT season_id, model_r2, computed_at, COUNT(*) AS n FROM model_points_prediction GROUP BY season_id, model_r2, computed_at"
+        ).fetchall()
+        return {"preismodell": [dict(r) for r in preis], "punktemodell": [dict(r) for r in punkte]}
+    finally:
+        conn.close()

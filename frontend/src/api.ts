@@ -154,6 +154,16 @@ export interface IngestStatus {
   aktueller_lauf: { quelle: string | null; gestartet_am: string | null; status: string | null; meldung: string | null };
 }
 
+export interface Regelpruefung {
+  konstanten_je_saison: { liga: number; jahr: number; starter_bonus: string; assist_bonus: string }[];
+  notenformel_verstoesse: { liga: number; jahr: number; n: number }[];
+}
+
+export interface Modellguete {
+  preismodell: { season_id: string; model_r2: number | null; computed_at: string; n: number }[];
+  punktemodell: { season_id: string; model_r2: number | null; computed_at: string; n: number }[];
+}
+
 export interface Uebergang {
   player_id: string;
   name: string | null;
@@ -272,6 +282,8 @@ export const api = {
     status: () => fetch("/api/ingest-status").then((r) => handle<IngestStatus>(r)),
     trigger: (quelle: string) =>
       fetch(`/api/ingest-status/trigger${qs({ quelle })}`, { method: "POST" }).then((r) => handle(r)),
+    regelpruefung: () => fetch("/api/ingest-status/regelpruefung").then((r) => handle<Regelpruefung>(r)),
+    modellguete: () => fetch("/api/ingest-status/modellguete").then((r) => handle<Modellguete>(r)),
   },
   vereine: {
     liste: (liga = 1) =>
