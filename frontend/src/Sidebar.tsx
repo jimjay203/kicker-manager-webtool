@@ -5,6 +5,7 @@ const NAV = [
   { to: "/spieler", label: "Spieler", icon: "sports_soccer" },
   { to: "/kader", label: "Kader", icon: "checklist" },
   { to: "/neulinge", label: "Neulinge", icon: "trending_up" },
+  { to: "/vereine", label: "Vereine", icon: "shield" },
   { to: "/meldungen", label: "Meldungen", icon: "inbox" },
   { to: "/datenpflege", label: "Datenpflege", icon: "sync" },
 ];

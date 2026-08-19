@@ -195,6 +195,19 @@ export interface ZielvereinRanking {
   avg_punkte_nach: number;
 }
 
+export interface Verein {
+  team_id: string;
+  name: string;
+  spiele: number;
+  weisse_westen: number;
+  weisse_westen_quote: number;
+  tore: number;
+  gegentore: number;
+  xga_schnitt: number;
+  xpts_differenz: number;
+  annotationen: Record<string, string>;
+}
+
 // -- Client --------------------------------------------------------------
 
 export const api = {
@@ -259,6 +272,10 @@ export const api = {
     status: () => fetch("/api/ingest-status").then((r) => handle<IngestStatus>(r)),
     trigger: (quelle: string) =>
       fetch(`/api/ingest-status/trigger${qs({ quelle })}`, { method: "POST" }).then((r) => handle(r)),
+  },
+  vereine: {
+    liste: (liga = 1) =>
+      fetch(`/api/vereine${qs({ liga })}`).then((r) => handle<{ liga: number; vereine: Verein[]; hinweis?: string }>(r)),
   },
   neulinge: {
     liste: (segment?: string[], position?: string[]) =>

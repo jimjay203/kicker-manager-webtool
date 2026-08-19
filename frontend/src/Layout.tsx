@@ -7,6 +7,7 @@ const TITEL: Record<string, string> = {
   "/spieler": "Spieler",
   "/kader": "Kader",
   "/neulinge": "Neulinge",
+  "/vereine": "Vereine",
   "/meldungen": "Meldungen",
   "/datenpflege": "Datenpflege",
 };

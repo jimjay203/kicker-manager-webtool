@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import db
-from routers import annotations, ingest_status, neulinge, news_queue, players, squad
+from routers import annotations, ingest_status, neulinge, news_queue, players, squad, vereine
 
 
 @asynccontextmanager
@@ -43,7 +43,7 @@ def health():
     return {"status": "ok"}
 
 
-for router in (players.router, squad.router, annotations.router, ingest_status.router, news_queue.router, neulinge.router):
+for router in (players.router, squad.router, annotations.router, ingest_status.router, news_queue.router, neulinge.router, vereine.router):
     app.include_router(router)
 
 # Produktivbetrieb: das gebaute Frontend liegt unter ./static (siehe

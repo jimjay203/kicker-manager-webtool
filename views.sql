@@ -91,6 +91,24 @@ SELECT xp.kicker_player_id AS player_id, ups.season,
 FROM kicker.xref_player xp
 JOIN kicker.understat_player_season ups ON ups.understat_player_id = xp.understat_player_id;
 
+-- Team-Ebene: Weiße-Westen-Quote, Tore, xGA, xpts-Differenz. Nur Liga 1
+-- (understat-Abdeckung, siehe PROJECT_CONTEXT.md 3.5).
+CREATE TEMP VIEW IF NOT EXISTS v_team_kennzahlen AS
+SELECT xt.kicker_team_id AS team_id, utm.understat_team_id, um.season,
+       COUNT(*) AS spiele,
+       SUM(CASE WHEN utm.missed = 0 THEN 1 ELSE 0 END) AS weisse_westen,
+       SUM(CASE WHEN utm.missed = 0 THEN 1 ELSE 0 END) * 1.0 / COUNT(*) AS weisse_westen_quote,
+       SUM(utm.scored) AS tore,
+       SUM(utm.missed) AS gegentore,
+       AVG(utm.xga) AS xga_schnitt,
+       SUM(utm.pts) AS punkte_real,
+       SUM(utm.xpts) AS xpts_summe,
+       SUM(utm.pts) - SUM(utm.xpts) AS xpts_differenz
+FROM kicker.understat_team_match utm
+JOIN kicker.understat_match um ON um.understat_match_id = utm.understat_match_id
+JOIN kicker.xref_team xt ON xt.understat_team_id = utm.understat_team_id
+GROUP BY xt.kicker_team_id, utm.understat_team_id, um.season;
+
 -- Normierte Punkte je Spieler-Saison -- dieselbe Regel-Korrektur wie
 -- price_residuals.normalized_points/starter_bonus/assist_bonus (Startelf-Bonus
 -- 2020 nur +2, Assist-Bonus 2020-2023 nur +1, PROJECT_CONTEXT.md 3.3), als
