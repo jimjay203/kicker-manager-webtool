@@ -13,8 +13,7 @@ export function MeldungenPage() {
 
   useEffect(laden, [status]);
 
-  const bestaetigen = async (id: number) => {
-    const playerId = spielerIdEingabe[id];
+  const bestaetigen = async (id: number, playerId: string | undefined) => {
     if (!playerId) return;
     await api.newsQueue.bestaetigen(id, playerId);
     laden();
@@ -24,6 +23,13 @@ export function MeldungenPage() {
     await api.newsQueue.ablehnen(id);
     laden();
   };
+
+  const massenbestaetigen = async () => {
+    await api.newsQueue.massenbestaetigen(0.75);
+    laden();
+  };
+
+  const mitVorschlag = (meldungen ?? []).filter((m) => m.suggested_player_id && (m.confidence ?? 0) >= 0.75);
 
   return (
     <div>
@@ -37,13 +43,23 @@ export function MeldungenPage() {
       </div>
 
       <div className="card">
-        <span className="card-kicker">Detail</span>
-        <h3>Prüfliste</h3>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div>
+            <span className="card-kicker">Detail</span>
+            <h3>Prüfliste</h3>
+          </div>
+          {status === "offen" && mitVorschlag.length > 0 && (
+            <button className="btn" onClick={massenbestaetigen}>
+              {mitVorschlag.length} Vorschläge ≥ 75 % übernehmen
+            </button>
+          )}
+        </div>
         {meldungen === null && <p className="empty-state">Lädt …</p>}
         {meldungen !== null && meldungen.length === 0 && (
           <p className="empty-state">
-            Keine {status === "offen" ? "offenen" : "erledigten"} Meldungen. Der LigaInsider-Scraper, der diese
-            Tabelle befüllt, ist nicht Teil dieses Auftrags (siehe README.md) -- die Liste bleibt bis dahin leer.
+            Keine {status === "offen" ? "offenen" : "erledigten"} Meldungen. Erst
+            <code> python3 ligainsider_scraper.py</code> und <code>ligainsider_extract.py</code> laufen lassen, um
+            die Prüfliste zu befüllen.
           </p>
         )}
         {meldungen !== null && meldungen.length > 0 && (
@@ -55,12 +71,12 @@ export function MeldungenPage() {
                 <th>Status</th>
                 <th>Grund</th>
                 <th>Abgerufen</th>
-                {status === "offen" && <th>Zuordnen</th>}
+                {status === "offen" && <th>Zuordnung</th>}
               </tr>
             </thead>
             <tbody>
               {meldungen.map((m) => (
-                <tr key={m.id}>
+                <tr key={m.meldung_id}>
                   <td>{m.spieler_name ?? m.player_extern ?? "–"}</td>
                   <td>{m.team_extern ?? "–"}</td>
                   <td>{m.status_code ?? "–"}</td>
@@ -68,17 +84,23 @@ export function MeldungenPage() {
                   <td>{datum(m.abgerufen_am)}</td>
                   {status === "offen" && (
                     <td>
-                      <div style={{ display: "flex", gap: "var(--space-1)" }}>
+                      <div style={{ display: "flex", gap: "var(--space-1)", alignItems: "center" }}>
                         <input
-                          placeholder="pl-k..."
-                          value={spielerIdEingabe[m.id] ?? ""}
-                          onChange={(e) => setSpielerIdEingabe((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                          style={{ width: 110 }}
+                          placeholder={m.suggested_player_id ? `Vorschlag: ${m.suggested_player_id}` : "pl-k..."}
+                          value={spielerIdEingabe[m.meldung_id] ?? m.suggested_player_id ?? ""}
+                          onChange={(e) =>
+                            setSpielerIdEingabe((prev) => ({ ...prev, [m.meldung_id]: e.target.value }))
+                          }
+                          style={{ width: 130 }}
                         />
-                        <button className="btn-secondary" onClick={() => bestaetigen(m.id)}>
+                        {m.confidence != null && <span className="tag neutral">{(m.confidence * 100).toFixed(0)} %</span>}
+                        <button
+                          className="btn-secondary"
+                          onClick={() => bestaetigen(m.meldung_id, spielerIdEingabe[m.meldung_id] ?? m.suggested_player_id ?? undefined)}
+                        >
                           Bestätigen
                         </button>
-                        <button className="btn-ghost" onClick={() => ablehnen(m.id)}>
+                        <button className="btn-ghost" onClick={() => ablehnen(m.meldung_id)}>
                           Ablehnen
                         </button>
                       </div>

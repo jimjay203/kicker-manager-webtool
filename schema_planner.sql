@@ -10,6 +10,20 @@
 -- understat-Verknüpfung ist bereits Teil der Ingest-Pipeline und liegt
 -- schreibgeschützt in kicker.xref_player/kicker.xref_team.
 
+-- Rohpayloads, die dieses Webtool SELBST abruft (aktuell nur LigaInsider --
+-- kicker/understat bleiben Sache der externen Ingest-Pipeline und deren
+-- eigener raw_payload-Tabelle in kicker.db). Eigene Tabelle statt Zugriff auf
+-- kicker.raw_payload, weil kicker.db read-only angehängt ist (siehe db.py).
+CREATE TABLE IF NOT EXISTS raw_payload (
+  id           INTEGER PRIMARY KEY,
+  url          TEXT NOT NULL,
+  kind         TEXT NOT NULL,        -- 'ligainsider'
+  fetched_at   TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  payload      TEXT NOT NULL,
+  UNIQUE (url, content_hash)
+);
+
 CREATE TABLE IF NOT EXISTS annotation (
   id          INTEGER PRIMARY KEY,
   entity_typ  TEXT NOT NULL,      -- 'player' | 'team'

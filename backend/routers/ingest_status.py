@@ -2,13 +2,15 @@
 Regelprüfung (Punktesystem-Konstanten je Saison), Modellgüte
 (Preisresiduen/Punkteprognose), Trigger als Hintergrundtask.
 
-Die eigentlichen Ingest-Läufe (kicker, understat, LigaInsider) sind nicht
-Teil dieses Auftrags -- die Pipeline lebt in einem separaten Repo (siehe
-PROJECT_CONTEXT.md Abschnitt 2). Dieser Router liest den vorhandenen Stand
-aus kicker.raw_payload (echte Daten) und legt das Trigger-Muster
-(In-Prozess-Task-Status, per Polling abgefragt -- kein Dauerprozess) bereits
-als Platzhalter an, damit ein späterer Auftrag nur noch die tatsächliche
-Abruflogik einsetzen muss, nicht die Anbindung.
+kicker/understat sind nicht Teil dieses Auftrags -- die Pipeline lebt in
+einem separaten Repo (siehe PROJECT_CONTEXT.md Abschnitt 2), ihr
+Quellen-Status kommt aus kicker.raw_payload. LigaInsider ruft dieses
+Webtool selbst ab (ligainsider_scraper.py/ligainsider_extract.py,
+CLI-Skripte im Repo-Root, nicht über die API getriggert -- wie in
+kicker-manager auch); ihr Rohpayload liegt in planner.raw_payload (eigene
+Tabelle, siehe schema_planner.sql), da kicker.db read-only angehängt ist.
+Der generische Trigger-Endpoint bleibt für kicker/understat ein
+Platzhalter (Status-Polling-Muster, kein Dauerprozess).
 """
 from __future__ import annotations
 
@@ -34,7 +36,11 @@ def status():
         rows = conn.execute(
             """
             SELECT kind AS quelle, MAX(fetched_at) AS letzter_abruf, COUNT(*) AS n_abrufe
-            FROM kicker.raw_payload
+            FROM (
+                SELECT kind, fetched_at FROM kicker.raw_payload
+                UNION ALL
+                SELECT kind, fetched_at FROM raw_payload
+            )
             GROUP BY kind
             ORDER BY kind
             """

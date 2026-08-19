@@ -160,19 +160,17 @@ export interface SimulationErgebnis {
 }
 
 export interface Meldung {
-  id: number;
-  quelle: string;
-  externe_id: string | null;
-  veroeffentlicht: string | null;
-  abgerufen_am: string;
+  meldung_id: number;
   player_extern: string | null;
   spieler_name: string | null;
   team_extern: string | null;
   status_code: string | null;
   grund: string | null;
   rohtext: string | null;
-  verarbeitet: number;
-  annotation_id: number | null;
+  abgerufen_am: string;
+  zugeordnet_player_id: string | null;
+  suggested_player_id: string | null;
+  confidence: number | null;
 }
 
 export interface QuellenStatus {
@@ -323,6 +321,12 @@ export const api = {
       }).then((r) => handle<{ status: string; annotation_id: number }>(r)),
     ablehnen: (meldungId: number) =>
       fetch(`/api/news-queue/${meldungId}/reject`, { method: "POST" }).then((r) => handle<{ status: string }>(r)),
+    massenbestaetigen: (minConfidence: number) =>
+      fetch("/api/news-queue/massenbestaetigen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ min_confidence: minConfidence }),
+      }).then((r) => handle<{ n: number }>(r)),
   },
   ingestStatus: {
     status: () => fetch("/api/ingest-status").then((r) => handle<IngestStatus>(r)),

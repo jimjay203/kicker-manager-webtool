@@ -9,3 +9,9 @@ numpy>=1.26,<3
 
 # Kader-Solver (optimizer_squad_solver.py, MILP über den Spielerpool)
 PuLP>=2.8,<3
+
+# LigaInsider-Pipeline (ligainsider_scraper.py/_extract.py, von der API
+# importiert für die Meldungen-Prüfliste, siehe routers/news_queue.py)
+requests>=2.32,<3
+beautifulsoup4>=4.15,<5
+lxml>=6.1,<7
