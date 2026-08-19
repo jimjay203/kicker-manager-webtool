@@ -335,6 +335,10 @@ export const api = {
     liste: (liga = 1) =>
       fetch(`/api/vereine${qs({ liga })}`).then((r) => handle<{ liga: number; vereine: Verein[]; hinweis?: string }>(r)),
   },
+  spieltag: {
+    get: (nummer?: number) =>
+      fetch(`/api/spieltag${qs({ nummer })}`).then((r) => handle<{ verfuegbar: boolean; grund?: string; hinweis?: string }>(r)),
+  },
   neulinge: {
     liste: (segment?: string[], position?: string[]) =>
       fetch(`/api/neulinge${qs({ segment, position })}`).then((r) => handle<NeulingeListe>(r)),

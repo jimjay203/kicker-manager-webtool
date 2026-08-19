@@ -4,6 +4,7 @@ import { Icon } from "./Icon";
 const NAV = [
   { to: "/spieler", label: "Spieler", icon: "sports_soccer" },
   { to: "/kader", label: "Kader", icon: "checklist" },
+  { to: "/spieltag", label: "Spieltag", icon: "event" },
   { to: "/neulinge", label: "Neulinge", icon: "trending_up" },
   { to: "/vereine", label: "Vereine", icon: "shield" },
   { to: "/meldungen", label: "Meldungen", icon: "inbox" },
