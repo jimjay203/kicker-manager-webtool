@@ -10,6 +10,10 @@ data/*.db-wal
 # understat_ingest.py, selbst kein Code und nicht kleinteilig diffbar.
 understat/json/
 
+# CSV-Exporte der Analyseskripte (analysis_*.py) -- reproduzierbar durch
+# erneuten Lauf, kein Quellmaterial.
+exports/
+
 # Python
 __pycache__/
 *.pyc

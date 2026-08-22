@@ -80,6 +80,12 @@ gebautes Frontend aus einem Prozess. `./data` wird als Volume gemountet;
 python3 analysis_price_residuals.py
 python3 analysis_points_forecast.py
 
+# Note-Bias (PROJECT_CONTEXT.md 9.5) -- was belohnt die kicker-Note wirklich
+# (Ergebnis vs. Prozessqualität), schreibt exports/note_bias_2026.csv +
+# planner.model_note_bias. Braucht vorher mindestens einen Lauf der
+# LigaInsider-Ranking-Pipeline (--match) für die Abwehr-/Torwart-Domain.
+python3 analysis_note_bias.py
+
 # LigaInsider-Verletzten-/Gesperrten-Pipeline (vier Stufen, PROJECT_CONTEXT.md
 # 5.1) -- Sammeln und Extrahieren als eigene Skripte, Bestätigen zusätzlich
 # über die API (Seite "Meldungen")
@@ -89,10 +95,13 @@ python3 ligainsider_confirm.py --list
 python3 ligainsider_confirm.py --accept <meldung_id> --player pl-k...
 
 # LigaInsider-Ranking-Pipeline (22 Kategorien, Liga 1, Saisons ab 2020 --
-# ~154 Abrufe, ~5 Min) -- kein Bestätigen nötig, matcht automatisch über
-# xref_player aus der Verletzten-Pipeline (dieselbe numerische LigaInsider-ID)
+# ~154 Abrufe, ~5 Min). --match verknüpft Ranking-Spieler ohne bestehendes
+# xref_player automatisch über Namens-/Vereinsabgleich (kein Bestätigen-
+# Schritt wie bei Meldungen, siehe PROJECT_CONTEXT.md 9.5) -- läuft am Ende
+# von main() automatisch mit, --match allein wiederholt nur das Matching.
 python3 ligainsider_ranking_scraper.py
 python3 ligainsider_ranking_ingest.py
+python3 ligainsider_ranking_ingest.py --match
 
 # understat-Ingest (Spiel-/Schussebene aus understat/json/, schreibt nach
 # data/understat.db) -- --validate prüft nur gegen kicker.understat_player_season,
@@ -115,13 +124,14 @@ schema_ligainsider.sql       Schema von ligainsider.db (raw_payload, meldung, xr
 views.sql                    Kennzahlen als TEMP VIEWs (PROJECT_CONTEXT.md Abschnitt 8)
 analysis_price_residuals.py  Preisresiduen -- log-log-OLS je Liga
 analysis_points_forecast.py  Punkteprognose -- log-log-OLS je Zielliga
+analysis_note_bias.py        Note-Bias -- Ergebnis- vs. Prozessqualität, drei Domain-Modelle (OLS)
 optimizer_squad_solver.py    Kader-MILP (PuLP) -- budget-/quotenbeschränkt, n Alternativen
 optimizer_simulator.py       Bootstrap-Simulator -- beste zulässige Elf je simuliertem Spieltag
 ligainsider_scraper.py       Sammeln (Verletzte/Gesperrte) -- Rohpayload nach ligainsider.raw_payload
 ligainsider_extract.py       Extrahieren + Vorschlagen -- Zeilen nach ligainsider.meldung
 ligainsider_confirm.py       Bestätigen -- suggest_matches()/accept(), von news_queue.py genutzt
 ligainsider_ranking_scraper.py  Sammeln -- 22 Ranking-Kategorien, Rohpayload nach ligainsider.raw_payload
-ligainsider_ranking_ingest.py   Parsen -- Rohpayload -> ligainsider.ranking, kein Bestätigen nötig
+ligainsider_ranking_ingest.py   Parsen -> ligainsider.ranking, --match verknüpft mit pl-k... (name+verein_auto)
 understat_ingest.py          understat/json/*.json -> understat.db (Spiel-/Schussebene), --validate
 understat_mirror.py          kicker.db -> understat.db (Saison-Aggregate + xref_player/xref_team)
 backend/

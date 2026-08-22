@@ -432,6 +432,80 @@ Darauf lokale Suche statt exakter Optimierung: Startlösung aus dem ILP (`kmgr.o
 
 **Bekannte Grenzen:** Die "Verfügbarkeit kalibriert nach 5.1" aus der ursprünglichen Planung ist noch nicht separat in die Simulation eingebaut — der Bootstrap aus der eigenen Historie approximiert das implizit (ein Spieler, der letzte Saison oft verletzt fehlte, hat entsprechend viele 0-Punkte-Zeilen im Sample), aber ohne die feinere, LigaInsider-kalibrierte Acht-Stufen-Einsatzwahrscheinlichkeit aus 5.1 explizit zu nutzen. Kein Hintergrundjob mit Job-ID/Polling (die ursprüngliche Planung sah das für ein Backend vor) — läuft synchron als CLI-Aufruf, dauert für die oben genannten Parameter unter 2 Sekunden, ein Hintergrundjob lohnt sich erst mit dem FastAPI-Backend (11).
 
+### 9.5 Note-Bias — was belohnt die kicker-Note wirklich? (`analysis_note_bias.py`)
+
+Ausgangsfrage: die kicker-Note ist teils redaktionelle Einschätzung, nicht rein
+mechanisch aus Statistiken abgeleitet. Lässt sich mit understat- und LigaInsider-
+Prozessdaten zeigen, was sie tatsächlich belohnt — und hilft das, günstige Spieler mit
+guter zugrundeliegender Qualität zu finden (4.1: „Preisresiduen messen eine Meinung")?
+
+**Kernbefund, empirisch an 41.612 Spielzeilen mit Note (≥25 Minuten, 3.3) belegt: die
+Note belohnt sichtbares Ergebnis stärker als die zugrundeliegende Prozessqualität, am
+stärksten bei Angreifern.** Das tatsächliche Tor korreliert durchgängig stärker mit der
+Note als das erwartbare Tor (xG):
+
+| Position | r(Note, xG) | r(Note, Tore) | Lücke |
+|---|---|---|---|
+| Sturm | 0,493 | 0,688 | 0,195 |
+| Mittelfeld | 0,342 | 0,472 | 0,130 |
+| Abwehr | 0,199 | 0,282 | 0,083 |
+| Torwart | −0,001 (eigenes xG irrelevant) | n/a (fast nie Tore) | — |
+
+Ein OLS-Modell `Note ~ xG + xA + Minuten` (nur Prozess) erreicht R²=0,144. Mit den
+tatsächlichen Toren/Assists dazu springt R² auf 0,266 — und der xG-Koeffizient fällt fast
+auf null (+84 → −11), während „Tore" mit +105 dominiert: kennt man das Ergebnis, liefert
+die Chancenqualität kaum noch zusätzliche Erklärkraft. Das „Glücks"-Residuum (Tore − xG)
+korreliert selbst nach Herausrechnen von xG/xA/Minuten noch mit r=0,345 mit der Note —
+Überperformance wird wie Skill benotet, obwohl sie saisonübergreifend **nicht**
+reproduzierbar ist (r=0,03 zwischen Überperformance zweier aufeinanderfolgender Saisons,
+eigene Messung). Genau das ist die ausnutzbare Lücke: Spieler mit hoher Chancenqualität,
+aber (noch) nicht passender Ausbeute, werden von der Note gerade benachteiligt.
+
+**Dasselbe Muster bei defensiven LigaInsider-Metriken** (Saison 2024/25, korrekt auf
+kicker-`jahr=2024` gemappt): Weiße Weste (Torwart, klar sichtbares Ergebnis) r=+0,685,
+Tacklingquote r=+0,143, Geklärte Bälle r=+0,063, Paraden r=+0,044 — laufende
+Prozessarbeit wird kaum belohnt, ein binäres Ergebnis stark.
+
+**Umgesetzt:** `analysis_note_bias.py` fittet drei Domain-Modelle (Note ~
+Prozessmerkmale, gepoolt 2020–2025, `np.linalg.lstsq` wie die übrigen Analyseskripte) und
+schreibt das Residuum (prognostizierte minus tatsächliche Note der Saison 2025, Basis für
+die 26/27-Einschätzung) nach `planner.model_note_bias` und `exports/note_bias_2026.csv`:
+
+- **Angriff/Mittelfeld/Abwehr** (`v_us_spiel_vs_kicker`, je Position ein eigenes Modell —
+  R²=0,325 Sturm / 0,206 Mittelfeld / 0,084 Abwehr, konsistent mit der Korrelationstabelle
+  oben): `Note ~ xG + xA + Minuten`.
+- **Abwehr** (defensiv, LigaInsider-Rankings über `ligainsider.xref_player`): Tacklingquote,
+  geklärte Bälle/90, Balleroberungen/90, abgefangene Bälle/90, Luftkampfquote — R²=0,072,
+  spürbar schwächer, konsistent mit der schwachen Korrelation defensiver Prozessmetriken.
+- **Torwart**: Weiße-Weste-Quote, Paraden/90, Elfmeter-/Großchancen-/Strafraumquote —
+  R²=0,281, von der Weiße-Weste-Quote dominiert (Koeffizient +72,6, mit Abstand größter
+  Einzeleffekt aller drei Modelle).
+
+Ein Abwehrspieler bekommt bewusst **zwei** Domain-Zeilen (Angriffsbeteiligung UND
+Defensivarbeit) — keine Priorisierung zwischen beiden.
+
+**Verknüpfung Ranking↔kicker vorher nicht vorhanden, jetzt größtenteils gelöst:**
+`ligainsider_ranking_ingest.py --match` (neue Funktion `match_ranking_players()`, nutzt
+`ligainsider_confirm.normalize_name()` wieder) hat 692 von 743 Ranking-Spielern (93 %)
+automatisch über Namens-/Vereinsabgleich mit `pl-k...` verknüpft, `methode='name+
+verein_auto'` — bewusst von `'manuell'` unterscheidbar, weil es dafür (anders als bei
+Meldungen) **keine Bestätigen-Stufe** gibt: tauglich für Analyse/Kaufkandidaten, nicht für
+automatisierte Kaderentscheidungen. Überschreibt nie eine bestehende Zuordnung.
+
+**Beim Bauen gefundene Falle, nicht nur vermutet, sondern am falschen Ergebnis erkannt:**
+`ligainsider.ranking.saison` im Format `'2024-2025'` entspricht kicker-`season.jahr=2024`
+(Startjahr der Saison), NICHT 2025 — analog zu `understat_match.season`. Ein erster
+Testlauf mit der falschen Zuordnung lieferte spürbar schlechtere Matchraten UND ein
+falsches (negatives) Vorzeichen bei der Weiße-Weste-Note-Korrelation — das falsche
+Vorzeichen war das eigentliche Warnsignal, nicht nur eine niedrigere Zahl.
+
+**Bekannte Grenzen:** keine Team-Stärke-Kontrollvariable (ein Abwehrspieler in einem
+starken Team könnte allein dadurch bessere Werte UND bessere Noten bekommen, ohne dass
+das ursächlich zusammenhängt) — nicht korrigiert, nur benannt. Abwehr/Torwart-Modelle
+auf spürbar kleinerer Stichprobe (Torwart nur ~17-20 Spieler je Saison ligaweit) als das
+Angriffsmodell, entsprechend weniger belastbar. Kein UI, keine Anbindung an
+`v_kaufliste` — reine Analyse/Export in diesem Durchlauf.
+
 ## 10. Regel-Audit (Stufe 0, blockiert alles andere) — erledigt
 
 Wenn die Punkteregeln nicht in allen Saisons gleich sind, ist jede saisonübergreifende Auswertung falsch — und zwar unauffällig falsch. Erwartete Werte stehen in 3.3.

@@ -18,8 +18,20 @@ Metrik-Spalten nach Einsätze/Spielminuten, siehe schema_ligainsider.sql-
 Kommentar) -- deshalb eine Zeile je Metrik-Spalte (EAV), nicht eine feste
 Spaltenliste je Kategorie.
 
+`--match` (bzw. automatisch am Ende von main()) verknüpft Ranking-Spieler
+ohne bestehendes xref_player über denselben Namens-/Vereinsabgleich wie
+ligainsider_confirm.suggest_matches() -- aber OHNE Bestätigen-Stufe: es
+gibt für Rankings keine Meldungen-Prüfliste, die Zuordnung bleibt also
+automatisch und ungeprüft (methode='name+verein_auto', zur Abgrenzung von
+'manuell'). Tauglich für eine Analyse/Kaufkandidatenliste
+(analysis_note_bias.py), nicht für automatisierte Kaderentscheidungen.
+Überschreibt nie ein bestehendes xref_player (auch nicht ein bereits über
+die Verletzten-Pipeline manuell bestätigtes) -- reine Ergänzung fehlender
+Zuordnungen.
+
     python3 ligainsider_ranking_ingest.py                # alle gesammelten Payloads
     python3 ligainsider_ranking_ingest.py --kategorie tacklingquote
+    python3 ligainsider_ranking_ingest.py --match         # nur Matching, kein Neu-Parsen
 """
 from __future__ import annotations
 
@@ -29,9 +41,11 @@ import re
 import sys
 import unicodedata
 
+import pandas as pd
 from bs4 import BeautifulSoup
 
 import db
+from ligainsider_confirm import normalize_name
 from ligainsider_extract import PLAYER_LINK_RE
 
 log = logging.getLogger("ligainsider.ranking_ingest")
@@ -149,15 +163,92 @@ URL_RE = re.compile(r"/(bundesliga|2-bundesliga|3-liga)/ranking-top-10/([a-z0-9-
 LIGA_FROM_PFAD = {"bundesliga": 1, "2-bundesliga": 2, "3-liga": 3}
 
 
+def match_ranking_players(conn) -> int:
+    """Siehe Moduldocstring. WICHTIG: ranking.saison '2024-2025' entspricht
+    kicker season.jahr=2024, NICHT 2025 -- die erste Ziffernfolge ist das
+    Startjahr der Saison, genau wie bei understat_match.season (verifiziert:
+    understat season=2024 hat Kickoffs ab August 2024). Eine falsche
+    Zuordnung liefert hier spürbar schlechtere Matchraten, nicht nur einen
+    Totalausfall -- deshalb beim Testen zusätzlich das Ergebnis prüfen, nicht
+    nur "läuft ohne Fehler"."""
+    unmatched = pd.read_sql_query(
+        """
+        SELECT DISTINCT r.saison, r.player_extern, r.spieler_name, r.team_extern
+        FROM ligainsider.ranking r
+        WHERE NOT EXISTS (
+            SELECT 1 FROM ligainsider.xref_player xp
+            WHERE xp.quelle = 'ligainsider' AND xp.externe_id = r.player_extern
+        )
+        """,
+        conn,
+    )
+    if unmatched.empty:
+        return 0
+
+    matches: list[tuple[str, str, int]] = []
+    for saison, group in unmatched.groupby("saison"):
+        jahr = int(saison[:4])
+        players = pd.read_sql_query(
+            """
+            SELECT ps.player_id, t.name AS team_name,
+                   COALESCE(p.display_long_name, p.first_name || ' ' || p.last_name, p.display_name) AS name
+            FROM kicker.player_season ps
+            JOIN kicker.season s ON s.season_id = ps.season_id AND s.jahr = ? AND s.liga = 1
+            JOIN kicker.player p ON p.player_id = ps.player_id
+            LEFT JOIN kicker.team t ON t.team_id = ps.team_id
+            """,
+            conn, params=(jahr,),
+        )
+        if players.empty:
+            continue
+        players["norm_name"] = players["name"].apply(normalize_name)
+        players["norm_team"] = players["team_name"].apply(normalize_name)
+
+        for _, row in group.iterrows():
+            target_name = normalize_name(row["spieler_name"])
+            target_team = normalize_name(row["team_extern"])
+            cands = players[players["norm_name"] == target_name]
+            player_id, konfidenz = None, None
+            if len(cands) == 1:
+                player_id, konfidenz = cands.iloc[0]["player_id"], 75
+            elif len(cands) > 1:
+                team_match = cands[cands["norm_team"].apply(lambda t: bool(t) and (t in target_team or target_team in t))]
+                if len(team_match) == 1:
+                    player_id, konfidenz = team_match.iloc[0]["player_id"], 70
+            if player_id:
+                matches.append((player_id, row["player_extern"], konfidenz))
+
+    if matches:
+        conn.executemany(
+            """
+            INSERT INTO ligainsider.xref_player (player_id, quelle, externe_id, methode, konfidenz)
+            VALUES (?, 'ligainsider', ?, 'name+verein_auto', ?)
+            ON CONFLICT (player_id, quelle) DO NOTHING
+            """,
+            matches,
+        )
+        conn.commit()
+    return len(matches)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kategorie", action="append", help="Nur diese Kategorie(n); ohne Angabe alle gesammelten")
+    parser.add_argument("--match", action="store_true", help="Nur den Namens-/Vereinsabgleich laufen lassen, kein Neu-Parsen der Rohpayloads")
+    parser.add_argument("--no-match", action="store_true", help="Nach dem Parsen NICHT automatisch matchen")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s", stream=sys.stdout)
 
     conn = db.get_connection()
+
+    if args.match:
+        n_matched = match_ranking_players(conn)
+        log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
+        conn.close()
+        return 0
+
     payloads = _latest_payloads(conn, args.kategorie)
     if not payloads:
         log.warning("Keine Ranking-Rohpayloads vorhanden -- erst ligainsider_ranking_scraper.py laufen lassen")
@@ -179,8 +270,13 @@ def main() -> int:
         n_zeilen += len(rows)
         log.info("  %-24s %s: %d Spieler", kategorie, saison, n_spieler)
     conn.commit()
-    conn.close()
     log.info("Fertig: %d Seiten verarbeitet, %d Metrik-Zeilen gesamt", n_seiten, n_zeilen)
+
+    if not args.no_match:
+        n_matched = match_ranking_players(conn)
+        log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
+
+    conn.close()
     return 0
 
 

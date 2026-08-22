@@ -105,6 +105,27 @@ CREATE TABLE IF NOT EXISTS model_points_prediction (
   PRIMARY KEY (player_id, season_id)
 );
 
+-- Note-Bias (analysis_note_bias.py, PROJECT_CONTEXT.md 9.5): wie stark die
+-- kicker-Note eines Spielers von dem abweicht, was seine Prozessdaten
+-- (understat xG/xA fuer Angriff/Mittelfeld, LigaInsider-Rankings fuer
+-- Abwehr/Torwart) vorhersagen wuerden. Drei Domains, weil die verfuegbaren
+-- Prozessmerkmale sich grundlegend unterscheiden. Ein Abwehrspieler bekommt
+-- bewusst ZWEI Zeilen (Angriffsbeteiligung ueber understat UND Defensivarbeit
+-- ueber LigaInsider, keine Prioritaet zwischen beiden) -- deshalb domain Teil
+-- der PK, nicht player_id/season_id allein.
+
+CREATE TABLE IF NOT EXISTS model_note_bias (
+  player_id      TEXT NOT NULL,
+  season_id      TEXT NOT NULL,
+  domain         TEXT NOT NULL,   -- 'angriff_mittelfeld' | 'abwehr' | 'torwart'
+  predicted_note REAL,            -- aus Prozessdaten vorhergesagt (hoeher = besser)
+  actual_note    REAL,            -- tatsaechlicher Saison-Notendurchschnitt
+  residual       REAL,            -- predicted - actual; positiv = von kicker unterbewertet
+  model_r2       REAL,
+  computed_at    TEXT NOT NULL,
+  PRIMARY KEY (player_id, season_id, domain)
+);
+
 -- Simulationsergebnisse (Bootstrap-Simulator, optimizer_simulator.py) --
 -- Hintergrundjob, Ergebnis gecacht statt im Request neu berechnet.
 CREATE TABLE IF NOT EXISTS simulation_lauf (
