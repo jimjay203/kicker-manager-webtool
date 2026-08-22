@@ -9,9 +9,10 @@ Extraktion, kein Schreiben in annotation. Struktur (Spieler-/Vereinslinks
 mit IDs, Status im Icon-Dateinamen, <h2>-Gruppierung je Verein) 1:1 aus
 kicker-manager übernommen, dort gegen die echte Seite verifiziert.
 
-Rohpayload landet in planner.db (Tabelle raw_payload), nicht in kicker.db --
-kicker.db ist read-only angehängt (siehe db.py). kicker/understat bleiben
-Sache der externen Ingest-Pipeline.
+Rohpayload landet in ligainsider.db (Tabelle raw_payload), nicht in
+kicker.db -- kicker.db ist read-only angehängt (siehe db.py). kicker/
+understat bleiben Sache der externen Ingest-Pipeline bzw. der eigenen
+Mirror-/Ingest-Skripte (understat_mirror.py/understat_ingest.py).
 """
 from __future__ import annotations
 
@@ -60,15 +61,18 @@ def fetch(url: str) -> str:
     return resp.text
 
 
-def store_raw(conn, url: str, html: str, fetched_at: str) -> bool:
+def store_raw(conn, url: str, html: str, fetched_at: str, kind: str = "ligainsider") -> bool:
+    """kind='ligainsider' für die Verletzten-/Gesperrten-Seite (Default),
+    kind='ligainsider_ranking' für die Ranking-Seiten (ligainsider_ranking_scraper.py)
+    -- dieselbe Tabelle, wiederverwendet statt dupliziert."""
     content_hash = hashlib.sha256(html.encode("utf-8")).hexdigest()
     cur = conn.execute(
         """
-        INSERT INTO raw_payload (url, kind, fetched_at, content_hash, payload)
-        VALUES (?, 'ligainsider', ?, ?, ?)
+        INSERT INTO ligainsider.raw_payload (url, kind, fetched_at, content_hash, payload)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (url, content_hash) DO NOTHING
         """,
-        (url, fetched_at, content_hash, html),
+        (url, kind, fetched_at, content_hash, html),
     )
     return cur.rowcount > 0
 

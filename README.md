@@ -3,16 +3,16 @@
 Soll `kicker-manager` (das ursprüngliche Repo) vollständig ablösen -- läuft
 in aktivem Ausbau. Fachliche Grundlage ausschließlich
 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) (Kopie aus dem Ingest-Repo, siehe
-"Zwei Datenbanken" unten) -- dieses README regelt nur das technische Gerüst.
+"Vier Datenbanken" unten) -- dieses README regelt nur das technische Gerüst.
 
 Tech-Stack-Zuschnitt aus dem Referenzprojekt `health-dashboard` übernommen:
 FastAPI + rohes `sqlite3` (kein ORM) + React/Vite/TypeScript (kein
 CSS-Framework) + Chart.js, ein Docker-Service, ein Prozess liefert API und
-Frontend gemeinsam aus. Bewusste Abweichungen: zwei getrennte SQLite-Dateien
+Frontend gemeinsam aus. Bewusste Abweichungen: vier getrennte SQLite-Dateien
 statt einer, kein Auto-Sync-Hintergrundprozess, kein LLM-Layer, React-Router
 von Anfang an (mehr als zwei Ansichten), eigene Design-Sprache.
 
-## Zwei Datenbanken -- Abnahmekriterium, keine Stilfrage
+## Vier Datenbanken -- Abnahmekriterium, keine Stilfrage
 
 - **`data/kicker.db`** -- Ergebnis der externen Ingest-Pipeline (Repo
   `kicker-manager`, siehe PROJECT_CONTEXT.md Abschnitt 2). Dieses Webtool
@@ -20,13 +20,27 @@ von Anfang an (mehr als zwei Ansichten), eigene Design-Sprache.
   (siehe `db.py`) -- nicht nur Konvention, ein Schreibversuch schlägt
   technisch fehl. Diese Datei muss vor dem ersten Start vorhanden sein; sie
   wird von diesem Repo nie selbst erzeugt.
-- **`data/planner.db`** -- alles, was dieses Webtool selbst schreibt
-  (Annotationen, Meldungen, Kaderentwürfe, Modellvorhersagen,
-  Simulationsläufe). Entsteht beim ersten Start automatisch
-  (`db.init_db()`), ist jederzeit ohne Datenverlust an der Ingest-Seite
-  wegwerfbar.
+- **`data/planner.db`** -- ausschließlich echte Handeingaben (Annotationen,
+  Kaderentwürfe) plus gecachte Modell-/Simulationsläufe. Entsteht beim
+  ersten Start automatisch (`db.init_db()`), ist jederzeit ohne
+  Datenverlust an der Ingest-Seite wegwerfbar.
+- **`data/understat.db`** -- selbst-tragend für alles understat-Bezogene:
+  granulare Rohdaten pro Spiel/Spieler (Kader-Zeilen, Schüsse) aus
+  `understat/json/*.json` (`understat_ingest.py`) UND die Saison-Aggregate +
+  die Verknüpfung zu kicker-IDs, gespiegelt aus `kicker.db`
+  (`understat_mirror.py` -- kicker.db bleibt dabei Ursprung, drei
+  Feldgruppen dort sind aus den lokalen JSONs nicht rekonstruierbar, siehe
+  `schema_understat.sql`). Vom Webprozess nur lesend angehängt (`mode=ro`,
+  wie kicker.db). Fehlt sie beim Start, legt `db.py` sie leer mit Schema an.
+- **`data/ligainsider.db`** -- alles, was dieses Webtool selbst von
+  LigaInsider abruft: die Verletzten-/Gesperrten-Pipeline (Sammeln/
+  Extrahieren/Vorschlagen/Bestätigen) und die Ranking-Tabellen (22
+  Kategorien, `ligainsider_ranking_scraper.py`/`_ingest.py`), siehe
+  `schema_ligainsider.sql`. Anders als kicker.db/understat.db schreibbar
+  angehängt, weil der Webprozess selbst hineinschreibt (news-queue-Router
+  bestätigt Meldungen zur Laufzeit).
 
-Kennzahlen-Views (`views.sql`) verbinden beide Dateien zur Abfragezeit als
+Kennzahlen-Views (`views.sql`) verbinden mehrere Dateien zur Abfragezeit als
 `TEMP VIEW` -- nie als persistente View, siehe Kommentar in `db.py` für die
 real aufgetretene Falle, die das verhindert.
 
@@ -66,28 +80,50 @@ gebautes Frontend aus einem Prozess. `./data` wird als Volume gemountet;
 python3 analysis_price_residuals.py
 python3 analysis_points_forecast.py
 
-# LigaInsider-Pipeline (vier Stufen, PROJECT_CONTEXT.md 5.1) -- Sammeln
-# und Extrahieren als eigene Skripte, Bestätigen zusätzlich über die API
-# (Seite "Meldungen")
+# LigaInsider-Verletzten-/Gesperrten-Pipeline (vier Stufen, PROJECT_CONTEXT.md
+# 5.1) -- Sammeln und Extrahieren als eigene Skripte, Bestätigen zusätzlich
+# über die API (Seite "Meldungen")
 python3 ligainsider_scraper.py --liga 1
 python3 ligainsider_extract.py --liga 1
 python3 ligainsider_confirm.py --list
 python3 ligainsider_confirm.py --accept <meldung_id> --player pl-k...
+
+# LigaInsider-Ranking-Pipeline (22 Kategorien, Liga 1, Saisons ab 2020 --
+# ~154 Abrufe, ~5 Min) -- kein Bestätigen nötig, matcht automatisch über
+# xref_player aus der Verletzten-Pipeline (dieselbe numerische LigaInsider-ID)
+python3 ligainsider_ranking_scraper.py
+python3 ligainsider_ranking_ingest.py
+
+# understat-Ingest (Spiel-/Schussebene aus understat/json/, schreibt nach
+# data/understat.db) -- --validate prüft nur gegen kicker.understat_player_season,
+# schreibt nichts
+python3 understat_ingest.py
+python3 understat_ingest.py --validate
+
+# understat-Spiegel (Saison-Aggregate + kicker-Verknüpfung aus kicker.db
+# nach data/understat.db, macht understat.db selbst-tragend)
+python3 understat_mirror.py
 ```
 
 ## Struktur
 
 ```
-db.py                        Verbindungsaufbau (planner.db main, kicker.db ro angehängt)
+db.py                        Verbindungsaufbau (planner.db main, kicker.db + understat.db ro, ligainsider.db rw angehängt)
 schema_planner.sql           Schema von planner.db
+schema_understat.sql         Schema von understat.db (Spiel-/Schussebene + gespiegelte Saison-Aggregate/xref)
+schema_ligainsider.sql       Schema von ligainsider.db (raw_payload, meldung, xref_player/team, ranking)
 views.sql                    Kennzahlen als TEMP VIEWs (PROJECT_CONTEXT.md Abschnitt 8)
 analysis_price_residuals.py  Preisresiduen -- log-log-OLS je Liga
 analysis_points_forecast.py  Punkteprognose -- log-log-OLS je Zielliga
 optimizer_squad_solver.py    Kader-MILP (PuLP) -- budget-/quotenbeschränkt, n Alternativen
 optimizer_simulator.py       Bootstrap-Simulator -- beste zulässige Elf je simuliertem Spieltag
-ligainsider_scraper.py       Sammeln -- Rohpayload nach planner.raw_payload
-ligainsider_extract.py       Extrahieren + Vorschlagen -- Zeilen nach planner.meldung
+ligainsider_scraper.py       Sammeln (Verletzte/Gesperrte) -- Rohpayload nach ligainsider.raw_payload
+ligainsider_extract.py       Extrahieren + Vorschlagen -- Zeilen nach ligainsider.meldung
 ligainsider_confirm.py       Bestätigen -- suggest_matches()/accept(), von news_queue.py genutzt
+ligainsider_ranking_scraper.py  Sammeln -- 22 Ranking-Kategorien, Rohpayload nach ligainsider.raw_payload
+ligainsider_ranking_ingest.py   Parsen -- Rohpayload -> ligainsider.ranking, kein Bestätigen nötig
+understat_ingest.py          understat/json/*.json -> understat.db (Spiel-/Schussebene), --validate
+understat_mirror.py          kicker.db -> understat.db (Saison-Aggregate + xref_player/xref_team)
 backend/
   main.py                    App-Setup, Router-Registrierung, GET /api/health, StaticFiles
   requirements.txt
@@ -113,7 +149,8 @@ frontend/
     Sidebar.tsx / TopBar.tsx / Layout.tsx
     pages/                          Spieler, Kader, Spieltag, Neulinge, Vereine, Meldungen,
                                      Datenpflege (react-router)
-data/                         kicker.db, planner.db -- nie versioniert (.gitignore)
+data/                         kicker.db, planner.db, understat.db, ligainsider.db -- nie versioniert (.gitignore)
+understat/json/                Rohe understat-JSONs je Spiel -- Quelle für understat_ingest.py, nie versioniert
 ```
 
 ## Stand & Ausbau
@@ -128,8 +165,27 @@ Regelprüfung und Modellgüte, Spieltag-Platzhalter, LigaInsider-Pipeline
 (Sammeln/Extrahieren/Vorschlagen/Bestätigen, gegen die echte Seite
 getestet).
 
-Noch offen: **kicker-/understat-Ingest** -- niedrigste Priorität, weil
-`data/kicker.db` bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und
-kein akuter Funktionsverlust besteht. Wird erst relevant, sobald neue
-Spieltage nachgezogen werden müssen; bis dahin bleibt `kicker.db` aus dem
+Noch offen: **kicker.db-Ingest selbst** (neue Spieltage/Saisons in
+`kicker.db` nachziehen) -- niedrigste Priorität, weil `data/kicker.db`
+bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und kein akuter
+Funktionsverlust besteht; bis dahin bleibt `kicker.db` aus dem
 `kicker-manager`-Repo einzuspielen (siehe "Setup" oben).
+
+Der granulare **understat-Ingest** (Spieler-pro-Spiel + Schüsse,
+`understat_ingest.py` -> `data/understat.db`, TEMP-Views `v_us_*` in
+`views.sql`) ist erledigt und unabhängig vom obigen Punkt nutzbar.
+`understat.db` ist inzwischen zusätzlich **selbst-tragend**
+(`understat_mirror.py` spiegelt Saison-Aggregate + kicker-Verknüpfung aus
+`kicker.db` dorthin) -- alle Views, die understat mit kicker-IDs verknüpfen,
+lesen jetzt ausschließlich aus `understat.*`, nicht mehr aus
+`kicker.xref_player`/`kicker.xref_team`.
+
+Die **LigaInsider-Verletzten-/Gesperrten-Pipeline ist in eine eigene Datei
+umgezogen** (`data/ligainsider.db`, vorher Teil von `planner.db`) --
+`planner.db` enthält jetzt ausschließlich echte Handeingaben plus
+Modell-Cache. Zusätzlich neu: die **Ranking-Pipeline** (22 Kategorien --
+Tacklingquote, Zweikampfquote, Fehler vor Schuss/Gegentor, Weiße Weste,
+Paraden, u. a. -- `ligainsider_ranking_scraper.py`/`_ingest.py` ->
+`ligainsider.ranking`), Liga 1, Saisons 2020/21-2026/27. Kein
+UI, kein Vorschlag/Bestätigen-Workflow für Ranking-Spieler ohne bestehendes
+`xref_player`-Match -- bewusst nur Ingest + SQL in diesem Durchlauf.

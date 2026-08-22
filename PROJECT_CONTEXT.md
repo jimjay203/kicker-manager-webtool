@@ -64,6 +64,10 @@ Zwei Granularitäten: `player_season` (Saisonsummen inklusive Marktwert, Positio
 
 **understat liegt für 6 Saisons vor** (2020/21–2025/26, nur 1. Bundesliga, lokal unter `understat/`): `teams` (18 Vereine je Saison, `history[]` mit einer Zeile pro Spiel: xG, xGA, npxG, ppda, deep, xpts), `players` (481–511 Saison-Aggregate je Saison mit Minuten, xG, xA, Schüssen, Key Passes, xGChain, xGBuildup — alle Felder als String, beim Ingest gecastet), `dates` (306 Ansetzungen je Saison mit Ergebnis, xG, Prognose). Team- und Spieler-IDs sind über alle Saisons stabil.
 
+**understat Spieler-pro-Spiel + Schüsse jetzt zusätzlich ingested** (`understat_ingest.py`): die o.g. Saison-Aggregate lagen bereits als `understat_*`-Tabellen in `kicker.db`, aber ohne die Spielebene darunter. `understat/json/<match_id>.json` (1.836 Files, ein File je Spiel 2020–2025, jeweils `rosters` + `shots`) liegt jetzt vollständig in einer eigenen dritten Datei `data/understat.db` (`schema_understat.sql`: `understat_player_match` 56.718 Zeilen, `understat_shot` 47.928 Zeilen) — bewusst nicht in `kicker.db` (read-only für dieses Webtool) und nicht in `planner.db` (Handeingaben), sondern eine dritte Datei, von `db.py` wie `kicker.db` nur lesend angehängt. Gegen `kicker.understat_player_season` validiert: 2.987 Spieler-Saisons geprüft, 0 Abweichungen bei Minuten/Toren/Assists/xG. Match-Verknüpfung understat↔kicker über `xref_team`+Saison ist 1.836/1.836 exakt (View `v_us_match_xref` in `views.sql`). Weitere TEMP-Views: `v_us_spieler_spiel` (Spielzeile mit kicker-`player_id`), `v_us_spiel_vs_kicker` (understat-xG **je Spiel** neben kicker-Punkten **desselben Spiels**, bisher nur auf Saisonebene möglich), `v_us_spieler_saison` (Startelf-/Joker-Aufteilung, xG/xA je 90 Minuten — im vorhandenen Saison-Aggregat nicht enthalten), `v_us_positionsarbitrage` (siehe 4.4) und `v_us_standards` (siehe 6, Elfmeter-/Freistoßschützen-Vorschlag).
+
+**understat.db jetzt selbst-tragend** (`understat_mirror.py`): die o.g. Saison-Aggregate + die kicker-Verknüpfung (`understat_team`, `understat_player`, `understat_match`, `understat_player_season`, `understat_team_match`, `xref_player`, `xref_team`, zusammen ~11.000 Zeilen) sind aus `kicker.db` nach `data/understat.db` gespiegelt (verifiziert: alle sieben Tabellen exakt gleiche Zeilenzahl wie im Ursprung). Bewusst ein Spiegeln, kein Verschieben — drei Feldgruppen existieren ausschließlich in `kicker.db` und sind aus den lokalen Spiel-JSONs nicht rekonstruierbar (`understat_team_match.ppda_*/deep*/xpts` aus der Saison-„teams"-Payload, `understat_player_season.position`/`team_title` als Saison-Code, `understat_match.forecast_w/d/l`) — `kicker.db` bleibt also Ursprung und wird bei jedem Lauf neu gespiegelt. Alle `v_us_*`-Views sowie `v_einsatzsicherheit`/`v_xg_differenz`/`v_team_kennzahlen` lesen die understat↔kicker-Verknüpfung jetzt aus `understat.xref_player`/`understat.xref_team`, nicht mehr aus `kicker.xref_player`/`kicker.xref_team`.
+
 ## 3. Regelwerk 2026/27
 
 Grundlage sind die offiziellen kicker-Spielregeln und FAQ, Stand August 2026.
@@ -136,7 +140,7 @@ Die Redaktion berücksichtigt laut FAQ **Vorjahresleistung und individuelles Pot
 
 **4.3 Bankplätze sind Optionswert.** Ohne automatische Nachrücker realisiert sich der Wert nur bei eigener Aktion. Bewertung nicht nach Punkteerwartung, sondern nach Nutzen im Ausfallszenario: möglichst billig bei ausreichender Einsatzwahrscheinlichkeit. Bester Spezialfall ist der Ersatztorwart desselben Vereins — er spielt genau dann, wenn der eigene Stammkeeper nicht spielt. **Bereits in `kader_optimizer_v2.py` umgesetzt** (Torwart-Trio aus einem Verein, siehe 9.1 „Bereits vorliegende Ergebnisse“) — aber noch nicht mit dem Simulator aus 9.4 bewertet, nur intuitiv begründet.
 
-**4.4 Positionsarbitrage.** Die Position ist eine feste Vorabzuordnung. Ein als Mittelfeldspieler geführter Spieler, der faktisch stürmt, bringt 4 statt 3 Punkte pro Tor und belegt einen der 7 Mittelfeld- statt einen der 5 Sturmplätze. Understats Mehrfach-Positionscodes (`F M S`, `D M S`) identifizieren diese Fälle. Systematisch auswertbar, dem Bauchgefühl nicht zugänglich. **Noch nicht als eigene Kennzahl gebaut**, siehe 13.
+**4.4 Positionsarbitrage.** Die Position ist eine feste Vorabzuordnung. Ein als Mittelfeldspieler geführter Spieler, der faktisch stürmt, bringt 4 statt 3 Punkte pro Tor und belegt einen der 7 Mittelfeld- statt einen der 5 Sturmplätze. Understats Mehrfach-Positionscodes (`F M S`, `D M S`) identifizieren diese Fälle. Systematisch auswertbar, dem Bauchgefühl nicht zugänglich. **Jetzt als Kennzahl vorhanden**: `v_us_positionsarbitrage` (`views.sql`) zählt je Spieler-Saison die tatsächlichen Spielpositionen (aus `understat_player_match`, granularer als der Saison-Mehrfachcode: `DC`/`DMC`/`DL`/`DR` → Abwehr, `MC`/`AMC`/`AMR`/`AML`/`ML`/`MR` → Mittelfeld, `FW`/`FWL`/`FWR` → Sturm, `GK` → Torwart, `Sub`-Zeilen ohne Positionsangabe zählen nirgends mit) gegen die feste kicker-Position (`player_season.position`, saisongenau). Noch nicht in ein UI oder einen Score übersetzt, siehe 13.
 
 **4.5 Einsatzsicherheit dominiert.** Einsätze allein ergeben bei einem Dauerspieler rund 136 Punkte pro Saison, bevor er irgendetwas leistet (bei aktuellem Regelwerk — vor 2021/22 waren es wegen des niedrigeren Startelf-Bonus nur rund 68, siehe 3.3-Fußnote).
 
@@ -178,6 +182,35 @@ Schwäche: „Fehlt seit" ist relativ angegeben („3 Monaten und 3 Tagen"). Lö
 
 > **Umsetzungsstand:** Sammeln/Extrahieren/Vorschlagen/Bestätigen sind implementiert (`kmgr.ligainsider.scraper`/`.extract`/`.confirm`) und gegen die echte Seite getestet — Struktur wie oben beschrieben bestätigt (Spieler-/Vereins-IDs in Links, Status im Icon-Dateinamen, `<h2>`-Gruppierung je Verein). Ein Testlauf gegen Liga 1 lieferte 50 Zeilen, davon 45 automatisch mit Konfidenz 0,8 einem `pl-k...` zuordenbar (Namens-/Vereinsabgleich, keine ID-Übereinstimmung wie bei understat möglich — LigaInsider hat keine mit kicker gemeinsame ID). Die **Statusvokabular-Kalibrierung gegen die Historie ist noch nicht gebaut** (nur die vier LigaInsider-Icon-Kategorien werden roh übernommen, keine Acht-Stufen-Einsatzwahrscheinlichkeit) — Nacharbeit, siehe 13.
 
+**Zweite LigaInsider-Quelle: Ranking-Tabellen.** Zusätzlich zur Verletzten-/
+Gesperrten-Seite bietet LigaInsider 22 saisonale Ranking-Kategorien
+(`/bundesliga/ranking-top-10/<kategorie>/saison-<jahr>-<jahr+1>/`) —
+Passquote, Zweikampf-/Luftkampf-/Tacklingquote, Fouls, geklärte/abgefangene
+Bälle, Balleroberungen/-verluste, erfolgreiche Dribblings,
+Torschussvorlagen, kreierte Großchancen, Torschüsse, Schussgenauigkeit,
+Fehler vor Schuss/Gegentor, geblockte Bälle, abgewehrte Schüsse, Paraden,
+Weiße Weste, Strafraumbeherrschung, abgewehrte Elfmeter, vereitelte
+Großchancen. Trotz „top-10" im URL-Pfad enthält jede Tabelle **alle**
+Spieler der Liga mit mindestens einer Aktion (verifiziert: Tacklingquote
+2024/25 = 243 Zeilen). Die Spieler-Link-ID ist dieselbe numerische
+LigaInsider-ID wie auf der Verletzten-Seite — ein einmal über die
+Verletzten-Pipeline bestätigter Spieler (`xref_player`, `quelle='ligainsider'`)
+matcht sein Ranking automatisch über dieselbe ID, **kein eigener
+Vorschlagen/Bestätigen-Schritt nötig**.
+
+> **Umsetzungsstand:** `ligainsider_ranking_scraper.py`/`_ingest.py`
+> implementiert und gegen die echte Seite getestet. Rohpayload
+> (`kind='ligainsider_ranking'`) und strukturierte Daten (Tabelle `ranking`,
+> eine Zeile je Metrik-Spalte — die Kategorien haben 1–3 kategoriespezifische
+> Metrik-Spalten neben dem gemeinsamen Kern Rang/Verein/Position/Einsätze/
+> Spielminuten, deshalb EAV statt fixer Spaltenliste je Kategorie) liegen in
+> der neuen `data/ligainsider.db` (siehe Abschnitt 6). Abgerufen: Liga 1,
+> alle 22 Kategorien, Saisons 2020/21–2026/27 (2026/27 vor Saisonstart mit 0
+> Zeilen, sauber behandelt). Kein Vorschlagen/Bestätigen-Workflow für
+> Ranking-Spieler ohne bestehendes `xref_player`-Match — bleiben roh über die
+> LigaInsider-ID auswertbar, aber ohne `pl-k...`-Zuordnung; ausbaubar bei
+> Bedarf. Kein UI in diesem Durchlauf.
+
 ### 5.2 Europapokal ohne Anbindung
 
 Die UEFA-Seite ist clientseitig gerendert und liefert bei einfachem Abruf keine Spiele. Wichtiger: **Die Auslosung der CL-Ligaphase ist am 27. August 2026, einen Tag vor dem Bundesligastart** — zum Zeitpunkt der Kaderentscheidung existieren die Ansetzungen noch nicht.
@@ -200,6 +233,8 @@ Alles Neue kommt in eine **eigene Datei `planner.db`**, die per `ATTACH` neben d
 > Der Streamlit-Prototyp (`webapp/talents.py`) legt weiterhin eine einfache `talent_pick`-Tabelle **direkt in `kicker.db`** an — bewusst nicht angefasst, da die Weboberfläche nicht Teil dieses Durchlaufs ist (11). Migration auf `annotation` (Schlüssel `talent`) folgt mit dem FastAPI-Rewrite.
 >
 > **Wichtige Falle beim Bauen gefunden:** Eine dauerhafte View, die von einer Datenbank in die andere zeigt, macht die Zieldatenbank für jeden künftigen eigenständigen Zugriff unbenutzbar (`malformed database schema`, SQLite prüft beim Öffnen alle gespeicherten Objekte) — real passiert, `planner.db` musste deswegen einmal neu gebaut werden. Lösung: `v_kaufliste` (unten, verbindet `planner.model_price_prediction` mit den kicker-seitigen Views) ist eine `TEMP VIEW`, die nur pro Verbindung existiert, nie auf Platte. SQLite erlaubt persistente views nur in die angehängte Datenbank, die auf die Hauptdatenbank zeigt, nie umgekehrt — auch das beim Testen verifiziert, nicht angenommen.
+>
+> **In diesem Webtool-Repo (kicker-manager-webtool) seitdem weiter aufgeteilt:** `raw_payload`/`meldung`/`xref_player`/`xref_team` unten liegen hier **nicht** in `planner.db`, sondern in einer vierten, eigenen Datei `data/ligainsider.db` (`schema_ligainsider.sql`) — schreibbar angehängt, weil der Webprozess selbst hineinschreibt (anders als kicker.db/understat.db). `planner.db` in diesem Repo enthält dadurch wirklich nur noch `annotation`/`annotation_typ`/`szenario`/`szenario_spieler` plus die Modell-/Simulationstabellen unten. Grund: dieselbe Logik wie bei der understat-Verknüpfung (siehe direkt oben) — kicker.db/understat.db/ligainsider.db sollen je für sich wegwerfbar und neu aufbaubar bleiben, ohne dass eine Migration sie mit planner.db verklebt. Zusätzlich neu in `ligainsider.db`: `ranking` (22 LigaInsider-Ranking-Kategorien, siehe 5.1).
 
 ```sql
 -- Handerfasste und abgeleitete Zusatzinformation
@@ -298,7 +333,7 @@ Hinweis zu `xref_team`/`xref_player` oben: Das bereits laufende `link_understat.
 
 **Fakt gegen Einschätzung trennen:** Kapitän und Elfmeterschütze sind überprüfbare Fakten mit Gültigkeitszeitraum. „Talent mit Startelfpotenzial" ist eine datierte Prognose mit Konfidenz. Weil beides getrennt bleibt, lässt sich am Saisonende auswerten, wie gut die eigenen Einschätzungen waren — und ob die mit hoher Konfidenz besser lagen. Das ist die einzige Datenquelle im Projekt, die sonst niemand hat.
 
-**Vorschläge statt Handarbeit, wo möglich:** Elfmeterschützen sind aus understat ableitbar — `goals` − `npg` ist die Elfmeterausbeute, auf Teamebene ergibt `xG` − `npxG` geteilt durch etwa 0,76 die Anzahl zugesprochener Elfmeter. Verschossene tauchen nicht auf, die Quote unterschätzt die Schützenrolle also leicht. Richtiger Ablauf: automatisch vorschlagen, manuell korrigieren. Für Freistöße geht das nicht, das bleibt Handarbeit. Kapitäne sind die billigste wertvolle Eingabe überhaupt: 18 Zeilen pro Liga, danach stabil, und sie hängen direkt an der Einsatzsicherheit. Vize-Kapitän gleich mit erfassen, das ist der Rotationsindikator.
+**Vorschläge statt Handarbeit, wo möglich:** Elfmeterschützen sind aus understat ableitbar — `goals` − `npg` ist die Elfmeterausbeute, auf Teamebene ergibt `xG` − `npxG` geteilt durch etwa 0,76 die Anzahl zugesprochener Elfmeter. Verschossene tauchen nicht auf, die Quote unterschätzt die Schützenrolle also leicht. Richtiger Ablauf: automatisch vorschlagen, manuell korrigieren. **Für Freistöße geht das doch**, seit der Schuss-Ebene aus `understat_ingest.py`: `v_us_standards` (`views.sql`) zählt je Spieler-Saison direkt aus den einzelnen Schüssen (`situation = 'Penalty'`/`'DirectFreekick'`) Schüsse und Tore — Freistöße waren vorher mangels Schussdaten tatsächlich nicht ableitbar, jetzt schon (dieselbe Verschossene-zählen-nicht-als-Schütze-Einschränkung wie bei Elfmetern gilt hier ebenso). Kapitäne sind die billigste wertvolle Eingabe überhaupt: 18 Zeilen pro Liga, danach stabil, und sie hängen direkt an der Einsatzsicherheit. Vize-Kapitän gleich mit erfassen, das ist der Rotationsindikator.
 
 ## 7. Verknüpfung kicker ↔ understat
 
@@ -346,7 +381,7 @@ Konsequent als **SQL-Views**, nicht im Backend — damit Notebook, Optimierer un
 - Ausfallgründe aus `missed_info`, klassifiziert in Verletzung / Sperre / sportliche Aussortierung. Ein Spieler mit 20 Startelfeinsätzen und 14 Verletzungsausfällen ist ein anderes Investment als einer mit 20 Einsätzen und 14 Bank-Nominierungen — in der Saisonsumme sind beide identisch.
 - xG-Differenz (Tore minus xG) als Überperformance-Maß
 - Team-Ebene: Weiße-Westen-Quote, Tore, xGA, xpts-Differenz
-- Positionsarbitrage: kicker-Position gegen tatsächliche Einsatzposition (**noch nicht gebaut**, siehe 13)
+- Positionsarbitrage: kicker-Position gegen tatsächliche Einsatzposition (**View vorhanden**, `v_us_positionsarbitrage`, siehe 4.4 — noch nicht in ein UI übersetzt, siehe 13)
 
 ## 9. Modelle
 
@@ -502,6 +537,7 @@ Damit sie nicht wieder eingeschleppt werden:
 - „Vereine" ist gebaut, aber das Abbruchkriterium aus `design/PAGES.md` ist noch nicht neu bewertet worden (steht erst an, wenn echte Kapitäns-/Schützen-Daten erfasst wurden).
 - Spieltag-Seite zeigt bislang nur den Vor-Saisonstart-Leerzustand; die eigentliche Aufstellungslogik (`/api/spieltag`) ist ein Platzhalter.
 - Node.js war in dieser Umgebung nicht vorinstalliert, wurde per `brew install node` (v26) nachgerüstet — bei einem Rebuild der Entwicklungsumgebung entsprechend einplanen.
+- understat-Spiel-/Schussebene liegt jetzt in `data/understat.db` mit Auswertungs-Views (`v_us_*`, siehe Abschnitt 2/4.4/6) — bewusst nur Ingest+SQL, kein UI in diesem Durchlauf. Positionsarbitrage- und Standard-Vorschläge (`v_us_positionsarbitrage`, `v_us_standards`) sind damit erstmals abfragbar, aber weder auf einer Seite sichtbar noch an die Annotationen (`elfmeter`/`freistoss`) angebunden.
 
 ## 14. Nicht-Ziele
 

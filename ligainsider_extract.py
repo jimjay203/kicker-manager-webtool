@@ -40,7 +40,7 @@ PLAYER_LINK_RE = re.compile(r"^/([a-z0-9-]+)_(\d+)/?$")
 
 def latest_payload(conn: sqlite3.Connection, url: str) -> tuple[str, str] | None:
     row = conn.execute(
-        "SELECT payload, fetched_at FROM raw_payload WHERE url = ? AND kind = 'ligainsider' ORDER BY id DESC LIMIT 1",
+        "SELECT payload, fetched_at FROM ligainsider.raw_payload WHERE url = ? AND kind = 'ligainsider' ORDER BY id DESC LIMIT 1",
         (url,),
     ).fetchone()
     return (row[0], row[1]) if row else None
@@ -95,7 +95,7 @@ def store_meldungen(conn: sqlite3.Connection, rows: list[dict], abgerufen_am: st
         # dieselbe fortlaufende Verletzung/Sperre, kein neues Ereignis.
         last = conn.execute(
             """
-            SELECT status_code, grund FROM meldung
+            SELECT status_code, grund FROM ligainsider.meldung
             WHERE player_extern = ? AND quelle = 'ligainsider'
             ORDER BY id DESC LIMIT 1
             """,
@@ -105,7 +105,7 @@ def store_meldungen(conn: sqlite3.Connection, rows: list[dict], abgerufen_am: st
             continue
         conn.execute(
             """
-            INSERT INTO meldung
+            INSERT INTO ligainsider.meldung
                 (quelle, externe_id, veroeffentlicht, abgerufen_am, player_extern, spieler_name,
                  team_extern, status_code, grund, rohtext, verarbeitet)
             VALUES ('ligainsider', ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0)

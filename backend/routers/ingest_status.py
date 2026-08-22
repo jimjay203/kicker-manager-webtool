@@ -2,15 +2,18 @@
 Regelprüfung (Punktesystem-Konstanten je Saison), Modellgüte
 (Preisresiduen/Punkteprognose), Trigger als Hintergrundtask.
 
-kicker/understat sind nicht Teil dieses Auftrags -- die Pipeline lebt in
-einem separaten Repo (siehe PROJECT_CONTEXT.md Abschnitt 2), ihr
-Quellen-Status kommt aus kicker.raw_payload. LigaInsider ruft dieses
-Webtool selbst ab (ligainsider_scraper.py/ligainsider_extract.py,
-CLI-Skripte im Repo-Root, nicht über die API getriggert -- wie in
-kicker-manager auch); ihr Rohpayload liegt in planner.raw_payload (eigene
-Tabelle, siehe schema_planner.sql), da kicker.db read-only angehängt ist.
-Der generische Trigger-Endpoint bleibt für kicker/understat ein
-Platzhalter (Status-Polling-Muster, kein Dauerprozess).
+kicker ist nicht Teil dieses Auftrags -- die Pipeline lebt in einem
+separaten Repo (siehe PROJECT_CONTEXT.md Abschnitt 2), ihr Quellen-Status
+kommt aus kicker.raw_payload. understat wird von understat_mirror.py/
+understat_ingest.py aus diesem Repo heraus befüllt (siehe db.py), hat aber
+keine eigene raw_payload-Tabelle (die Spiel-JSONs sind lokale Dateien, kein
+HTTP-Abruf). LigaInsider ruft dieses Webtool selbst ab
+(ligainsider_scraper.py/ligainsider_extract.py, CLI-Skripte im Repo-Root,
+nicht über die API getriggert -- wie in kicker-manager auch); ihr
+Rohpayload liegt in ligainsider.raw_payload (eigene Tabelle, siehe
+schema_ligainsider.sql), da kicker.db read-only angehängt ist. Der
+generische Trigger-Endpoint bleibt für kicker/understat ein Platzhalter
+(Status-Polling-Muster, kein Dauerprozess).
 """
 from __future__ import annotations
 
@@ -39,7 +42,7 @@ def status():
             FROM (
                 SELECT kind, fetched_at FROM kicker.raw_payload
                 UNION ALL
-                SELECT kind, fetched_at FROM raw_payload
+                SELECT kind, fetched_at FROM ligainsider.raw_payload
             )
             GROUP BY kind
             ORDER BY kind

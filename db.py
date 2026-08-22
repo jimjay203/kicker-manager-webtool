@@ -1,4 +1,4 @@
-"""Datenbankzugriff -- zwei getrennte SQLite-Dateien, eine Verbindung.
+"""Datenbankzugriff -- vier getrennte SQLite-Dateien, eine Verbindung.
 
 Diese Trennung ist ein Abnahmekriterium des Projekts, keine Stilfrage:
 
@@ -9,20 +9,37 @@ Diese Trennung ist ein Abnahmekriterium des Projekts, keine Stilfrage:
   `kicker.*`-Tabelle schlägt mit "attempt to write a readonly database" fehl,
   statt still zu funktionieren.
 - **planner.db** enthält ausschließlich, was dieses Webtool selbst schreibt
-  (Annotationen, Meldungen, Szenarien) und wird als "main"-Schema geöffnet.
-  Sie ist jederzeit ohne Datenverlust an der Ingest-Seite wegwerfbar; die
-  Ingest-Pipeline rührt sie nie an.
+  als echte Handeingabe (Annotationen, Szenarien) plus gecachte Modell-/
+  Simulationsläufe, und wird als "main"-Schema geöffnet. Sie ist jederzeit
+  ohne Datenverlust an der Ingest-Seite wegwerfbar; die Ingest-Pipeline
+  rührt sie nie an.
+- **understat.db** ist selbst-tragend für alles understat-Bezogene: die
+  granularen Rohdaten pro Spiel/Spieler (Kader-Zeilen, Schüsse) aus
+  `understat/json/` (`understat_ingest.py`) UND die Saison-Aggregate + die
+  Verknüpfung zu kicker-IDs, gespiegelt aus `kicker.db` (`understat_mirror.py`
+  -- kicker.db bleibt dabei der Ursprung, drei Feldgruppen dort sind aus den
+  lokalen JSONs nicht rekonstruierbar, siehe `schema_understat.sql`). Der
+  Webprozess hängt sie wie kicker.db nur lesend an (`mode=ro`).
+- **ligainsider.db** enthält alles, was dieses Webtool selbst von
+  LigaInsider abruft: die Verletzten-/Gesperrten-Pipeline (Sammeln/
+  Extrahieren/Vorschlagen/Bestätigen, `raw_payload`/`meldung`/`xref_player`/
+  `xref_team`) und die Ranking-Tabellen (`ligainsider_ranking_scraper.py`/
+  `_ingest.py`), siehe `schema_ligainsider.sql`. Anders als kicker.db/
+  understat.db wird sie vom Webprozess selbst beschrieben (der
+  news-queue-Router bestätigt Meldungen zur Laufzeit über
+  `ligainsider_confirm.accept()`) -- deshalb schreibbar angehängt, kein
+  `mode=ro`.
 
-Warum planner.db die Hauptverbindung ist und kicker.db angehängt wird (nicht
-umgekehrt): Kennzahlen-Views, die Tabellen aus beiden Dateien lesen, müssen
-als TEMP VIEW angelegt werden, nie als persistente View in einer der beiden
-Dateien. Eine im Referenzprojekt kicker-manager real aufgetretene Falle:
-eine dauerhafte, datenbankübergreifende View in Datei A, die auf Datei B
-zeigt, macht A für jeden künftigen eigenständigen Zugriff unbenutzbar
-(SQLite prüft beim Öffnen alle gespeicherten Objekte, meldet dann
-"malformed database schema"). TEMP VIEWs leben nur in der laufenden
+Warum planner.db die Hauptverbindung ist und die anderen drei angehängt
+werden (nicht umgekehrt): Kennzahlen-Views, die Tabellen aus mehreren
+Dateien lesen, müssen als TEMP VIEW angelegt werden, nie als persistente
+View in einer der Dateien. Eine im Referenzprojekt kicker-manager real
+aufgetretene Falle: eine dauerhafte, datenbankübergreifende View in Datei A,
+die auf Datei B zeigt, macht A für jeden künftigen eigenständigen Zugriff
+unbenutzbar (SQLite prüft beim Öffnen alle gespeicherten Objekte, meldet
+dann "malformed database schema"). TEMP VIEWs leben nur in der laufenden
 Verbindung und werden hier bei jedem get_connection()-Aufruf neu angelegt --
-beide Dateien bleiben für sich genommen jederzeit gültig und öffnbar.
+alle vier Dateien bleiben für sich genommen jederzeit gültig und öffnbar.
 """
 from __future__ import annotations
 
@@ -32,16 +49,38 @@ from pathlib import Path
 
 PLANNER_DB_PATH = os.getenv("PLANNER_DB_PATH", "data/planner.db")
 KICKER_DB_PATH = os.getenv("KICKER_DB_PATH", "data/kicker.db")
+UNDERSTAT_DB_PATH = os.getenv("UNDERSTAT_DB_PATH", "data/understat.db")
+LIGAINSIDER_DB_PATH = os.getenv("LIGAINSIDER_DB_PATH", "data/ligainsider.db")
 
 SCHEMA_PLANNER_SQL = Path(__file__).parent / "schema_planner.sql"
+SCHEMA_UNDERSTAT_SQL = Path(__file__).parent / "schema_understat.sql"
+SCHEMA_LIGAINSIDER_SQL = Path(__file__).parent / "schema_ligainsider.sql"
 VIEWS_SQL = Path(__file__).parent / "views.sql"
 
 
+def _ensure_schema_exists(path: Path, schema_sql: Path) -> None:
+    """Legt eine leere, angehängte Datei mit ihrem Schema an, falls sie noch
+    nicht existiert -- für understat.db/ligainsider.db, deren Ingest/Scraper
+    noch nicht gelaufen sein muss, damit der Webprozess trotzdem startet."""
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.executescript(schema_sql.read_text())
+    conn.close()
+
+
 def get_connection() -> sqlite3.Connection:
-    """Öffnet planner.db (mit Schema), hängt kicker.db lesend an, legt die
+    """Öffnet planner.db (mit Schema), hängt kicker.db read-only,
+    understat.db read-only und ligainsider.db schreibbar an, legt die
     TEMP-Kennzahlen-Views neu an. Wirft, wenn kicker.db fehlt -- dieses
     Webtool erzeugt sie nie selbst, sie muss aus der Ingest-Pipeline
-    vorhanden sein (siehe README.md)."""
+    vorhanden sein (siehe README.md). understat.db/ligainsider.db sind
+    dagegen kein hartes Voraussetzungskriterium: existieren sie noch nicht
+    (Ingest/Scraper noch nicht gelaufen), werden sie hier einmalig leer mit
+    ihrem Schema angelegt, damit die zugehörigen TEMP-Views in views.sql
+    anlegbar bleiben und der Webprozess auch ohne bereits gelaufenen
+    Ingest/Scraper startet."""
     planner_path = Path(PLANNER_DB_PATH)
     planner_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -52,6 +91,12 @@ def get_connection() -> sqlite3.Connection:
             "separaten Ingest-Pipeline (PROJECT_CONTEXT.md Abschnitt 2) und wird von diesem "
             "Webtool nie selbst erzeugt. Pfad über KICKER_DB_PATH konfigurierbar."
         )
+
+    understat_path = Path(UNDERSTAT_DB_PATH)
+    _ensure_schema_exists(understat_path, SCHEMA_UNDERSTAT_SQL)
+
+    ligainsider_path = Path(LIGAINSIDER_DB_PATH)
+    _ensure_schema_exists(ligainsider_path, SCHEMA_LIGAINSIDER_SQL)
 
     # uri=True auf der Hauptverbindung ist notwendig, damit SQLite den
     # "file:...?mode=ro"-URI im nachfolgenden ATTACH überhaupt als URI statt
@@ -64,6 +109,15 @@ def get_connection() -> sqlite3.Connection:
 
     kicker_uri = f"file:{kicker_path.resolve()}?mode=ro"
     conn.execute("ATTACH DATABASE ? AS kicker", (kicker_uri,))
+
+    understat_uri = f"file:{understat_path.resolve()}?mode=ro"
+    conn.execute("ATTACH DATABASE ? AS understat", (understat_uri,))
+
+    # ligainsider.db ist schreibbar angehängt -- kein mode=ro, siehe
+    # Moduldocstring. Ein einfacher Dateipfad genügt hier (kein file:-URI
+    # nötig), ATTACH unterstützt beides.
+    conn.execute("ATTACH DATABASE ? AS ligainsider", (str(ligainsider_path.resolve()),))
+
     conn.executescript(VIEWS_SQL.read_text())
 
     return conn

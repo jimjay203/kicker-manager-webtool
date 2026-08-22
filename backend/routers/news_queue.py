@@ -28,8 +28,8 @@ def liste(status: str = Query("offen", pattern="^(offen|erledigt)$")):
             SELECT m.id AS meldung_id, m.player_extern, m.spieler_name, m.team_extern,
                    m.status_code, m.grund, m.rohtext, m.abgerufen_am,
                    xp.player_id AS zugeordnet_player_id
-            FROM meldung m
-            LEFT JOIN xref_player xp ON xp.quelle='ligainsider' AND xp.externe_id = m.player_extern
+            FROM ligainsider.meldung m
+            LEFT JOIN ligainsider.xref_player xp ON xp.quelle='ligainsider' AND xp.externe_id = m.player_extern
             WHERE m.quelle = 'ligainsider' AND m.verarbeitet = ?
             ORDER BY m.id DESC
             """,
@@ -83,7 +83,7 @@ def massenbestaetigen(eingabe: MassenbestaetigenEingabe):
 def ablehnen(meldung_id: int):
     conn = db.get_connection()
     try:
-        cur = conn.execute("UPDATE meldung SET verarbeitet = 1 WHERE id = ?", (meldung_id,))
+        cur = conn.execute("UPDATE ligainsider.meldung SET verarbeitet = 1 WHERE id = ?", (meldung_id,))
         conn.commit()
         if cur.rowcount == 0:
             raise HTTPException(404, "Meldung nicht gefunden")

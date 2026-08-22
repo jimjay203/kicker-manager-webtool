@@ -1,28 +1,17 @@
--- planner.db -- Handeingaben und abgeleitete Zusatzinformation dieses
--- Webtools. Getrennt von der extern erzeugten kicker.db (siehe db.py),
--- damit die Ingest-Datenbank jederzeit weggeworfen und neu aufgebaut werden
--- kann, ohne Handarbeit zu verlieren. Zwei unverhandelbare Regeln
--- (PROJECT_CONTEXT.md Abschnitt 6): Handeingaben landen nie in den
--- Ingest-Tabellen, und der Ingest überschreibt sie nie.
+-- planner.db -- ausschließlich Handeingaben dieses Webtools (annotation,
+-- szenario) plus gecachte Modell-/Simulationsläufe. Getrennt von der extern
+-- erzeugten kicker.db (siehe db.py), damit die Ingest-Datenbank jederzeit
+-- weggeworfen und neu aufgebaut werden kann, ohne Handarbeit zu verlieren.
+-- Zwei unverhandelbare Regeln (PROJECT_CONTEXT.md Abschnitt 6):
+-- Handeingaben landen nie in den Ingest-Tabellen, und der Ingest
+-- überschreibt sie nie.
 --
--- xref_player/xref_team hier sind nur für neue, von diesem Webtool selbst
--- angebundene Quellen (aktuell LigaInsider) reserviert -- die
--- understat-Verknüpfung ist bereits Teil der Ingest-Pipeline und liegt
--- schreibgeschützt in kicker.xref_player/kicker.xref_team.
-
--- Rohpayloads, die dieses Webtool SELBST abruft (aktuell nur LigaInsider --
--- kicker/understat bleiben Sache der externen Ingest-Pipeline und deren
--- eigener raw_payload-Tabelle in kicker.db). Eigene Tabelle statt Zugriff auf
--- kicker.raw_payload, weil kicker.db read-only angehängt ist (siehe db.py).
-CREATE TABLE IF NOT EXISTS raw_payload (
-  id           INTEGER PRIMARY KEY,
-  url          TEXT NOT NULL,
-  kind         TEXT NOT NULL,        -- 'ligainsider'
-  fetched_at   TEXT NOT NULL,
-  content_hash TEXT NOT NULL,
-  payload      TEXT NOT NULL,
-  UNIQUE (url, content_hash)
-);
+-- raw_payload/meldung/xref_player/xref_team (LigaInsider-Sammeln/-Zuordnung)
+-- sind nach schema_ligainsider.sql umgezogen -- eigene, schreibbar
+-- angehängte Datei (db.py), damit planner.db wirklich nur noch Handeingaben
+-- + Modell-Cache enthält. Die understat-Verknüpfung liegt seit
+-- understat_mirror.py ebenfalls in einer eigenen Datei,
+-- understat.xref_player/understat.xref_team (schema_understat.sql).
 
 CREATE TABLE IF NOT EXISTS annotation (
   id          INTEGER PRIMARY KEY,
@@ -65,48 +54,6 @@ INSERT OR IGNORE INTO annotation_typ (schluessel, entity_typ, wertebereich, ist_
   ('europapokal',        'team',   'bool',  1, 'Nimmt an CL/EL/Conference League teil'),
   ('vertrag_bis',        'player', 'datum', 1, 'Vertragsende'),
   ('ligainsider_status', 'player', 'skala', 1, 'Zuletzt bestätigter LigaInsider-Status, Wert = "status_code|grund"');
-
--- Zuordnung zu externen Quellen jenseits der bereits fertigen
--- understat-Verknüpfung (die liegt in kicker.xref_player/kicker.xref_team).
-CREATE TABLE IF NOT EXISTS xref_player (
-  player_id   TEXT NOT NULL,
-  quelle      TEXT NOT NULL,      -- 'ligainsider'
-  externe_id  TEXT NOT NULL,
-  methode     TEXT,               -- 'id' | 'name+verein' | 'manuell'
-  konfidenz   INTEGER,
-  PRIMARY KEY (player_id, quelle)
-);
-
-CREATE TABLE IF NOT EXISTS xref_team (
-  team_id     TEXT NOT NULL,
-  season_id   TEXT NOT NULL,
-  quelle      TEXT NOT NULL,
-  externe_id  TEXT NOT NULL,
-  PRIMARY KEY (team_id, season_id, quelle)
-);
-
--- Meldungen als Ereignisse, nie überschreiben (PROJECT_CONTEXT.md 5.1).
--- Der Scraper, der diese Tabelle befüllt, ist nicht Teil dieses Auftrags
--- (siehe README.md "Nicht gebaut") -- Tabelle und Bestätigungs-Endpoint
--- stehen bereit, bleiben aber bis dahin leer.
-CREATE TABLE IF NOT EXISTS meldung (
-  id              INTEGER PRIMARY KEY,
-  quelle          TEXT NOT NULL,
-  externe_id      TEXT,
-  veroeffentlicht TEXT,            -- Zeitstempel der Quelle (geschätzt, siehe 5.1)
-  abgerufen_am    TEXT NOT NULL,
-  player_extern   TEXT,
-  spieler_name    TEXT,            -- Anzeigename der Quelle, für den Zuordnungsvorschlag
-  team_extern     TEXT,
-  status_code     TEXT,            -- aus dem Icon-Dateinamen
-  grund           TEXT,
-  rohtext         TEXT,
-  verarbeitet     INTEGER NOT NULL DEFAULT 0,
-  annotation_id   INTEGER          -- gesetzt nach Bestätigung
-);
-
-CREATE INDEX IF NOT EXISTS idx_meldung_verarbeitet ON meldung (verarbeitet);
-CREATE INDEX IF NOT EXISTS idx_meldung_player ON meldung (player_extern);
 
 -- Termine außerhalb der Liga (Pokal, Europapokal).
 CREATE TABLE IF NOT EXISTS termin (

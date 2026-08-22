@@ -45,10 +45,10 @@ def suggest_matches(conn) -> pd.DataFrame:
     pending = pd.read_sql_query(
         """
         SELECT m.id AS meldung_id, m.player_extern, m.spieler_name, m.team_extern
-        FROM meldung m
+        FROM ligainsider.meldung m
         WHERE m.quelle = 'ligainsider' AND m.verarbeitet = 0
           AND NOT EXISTS (
-              SELECT 1 FROM xref_player xp
+              SELECT 1 FROM ligainsider.xref_player xp
               WHERE xp.quelle = 'ligainsider' AND xp.externe_id = m.player_extern
           )
         """,
@@ -93,7 +93,7 @@ def suggest_matches(conn) -> pd.DataFrame:
 
 def accept(conn, meldung_id: int, player_id: str, method: str = "manuell") -> None:
     row = conn.execute(
-        "SELECT player_extern, status_code, grund FROM meldung WHERE id = ?", (meldung_id,)
+        "SELECT player_extern, status_code, grund FROM ligainsider.meldung WHERE id = ?", (meldung_id,)
     ).fetchone()
     if row is None:
         raise ValueError(f"Meldung {meldung_id} nicht gefunden")
@@ -102,7 +102,7 @@ def accept(conn, meldung_id: int, player_id: str, method: str = "manuell") -> No
 
     conn.execute(
         """
-        INSERT INTO xref_player (player_id, quelle, externe_id, methode, konfidenz)
+        INSERT INTO ligainsider.xref_player (player_id, quelle, externe_id, methode, konfidenz)
         VALUES (?, 'ligainsider', ?, ?, ?)
         ON CONFLICT (player_id, quelle) DO UPDATE SET externe_id = excluded.externe_id, methode = excluded.methode
         """,
@@ -123,7 +123,7 @@ def accept(conn, meldung_id: int, player_id: str, method: str = "manuell") -> No
         (player_id, f"{status_code}|{grund or ''}", now, f"meldung_id={meldung_id}", now),
     )
     conn.execute(
-        "UPDATE meldung SET verarbeitet = 1, annotation_id = ? WHERE id = ?",
+        "UPDATE ligainsider.meldung SET verarbeitet = 1, annotation_id = ? WHERE id = ?",
         (cur.lastrowid, meldung_id),
     )
     conn.commit()
@@ -145,8 +145,8 @@ def main() -> int:
         already_mapped = pd.read_sql_query(
             """
             SELECT m.id AS meldung_id, m.spieler_name, m.team_extern, m.status_code, m.grund, xp.player_id
-            FROM meldung m
-            JOIN xref_player xp ON xp.quelle='ligainsider' AND xp.externe_id = m.player_extern
+            FROM ligainsider.meldung m
+            JOIN ligainsider.xref_player xp ON xp.quelle='ligainsider' AND xp.externe_id = m.player_extern
             WHERE m.quelle='ligainsider' AND m.verarbeitet = 0
             """,
             conn,
