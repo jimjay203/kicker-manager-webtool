@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """LigaInsider-Sammeln (Stufe 1 der 4-Stufen-Pipeline, PROJECT_CONTEXT.md 5.1).
 
-Holt die Verletzten-/Gesperrten-Übersicht je Liga (eine URL, alle Vereine
-gruppiert, serverseitig gerendert). robots.txt erlaubt alles (von
-kicker-manager geprüft, `Disallow:` leer -- diese Prüfung gilt weiterhin,
-dieselbe Quelle). Sammelt nur -- Rohpayload mit Abrufzeitpunkt, keine
-Extraktion, kein Schreiben in annotation. Struktur (Spieler-/Vereinslinks
-mit IDs, Status im Icon-Dateinamen, <h2>-Gruppierung je Verein) 1:1 aus
-kicker-manager übernommen, dort gegen die echte Seite verifiziert.
+Holt die Verletzten-/Gesperrten-Übersicht (eine URL, alle Vereine
+gruppiert, serverseitig gerendert). Nur Liga 1 -- die Seiten für 2. und 3.
+Liga existieren bei LigaInsider nicht mehr (404). robots.txt erlaubt alles
+(von kicker-manager geprüft, `Disallow:` leer -- diese Prüfung gilt
+weiterhin, dieselbe Quelle). Sammelt nur -- Rohpayload mit Abrufzeitpunkt,
+keine Extraktion, kein Schreiben in annotation. Struktur (Spieler-/
+Vereinslinks mit IDs, Status im Icon-Dateinamen, <h2>-Gruppierung je
+Verein) 1:1 aus kicker-manager übernommen, dort gegen die echte Seite
+verifiziert.
 
 Rohpayload landet in ligainsider.db (Tabelle raw_payload), nicht in
 kicker.db -- kicker.db ist read-only angehängt (siehe db.py). kicker/
@@ -36,8 +38,6 @@ REQUEST_TIMEOUT = 30
 
 URLS = {
     1: "https://www.ligainsider.de/bundesliga/verletzte-und-gesperrte-spieler/",
-    2: "https://www.ligainsider.de/2-bundesliga/verletzte-und-gesperrte-spieler/",
-    3: "https://www.ligainsider.de/3-liga/verletzte-und-gesperrte-spieler/",
 }
 
 log = logging.getLogger("ligainsider.scraper")
@@ -93,19 +93,22 @@ def collect(liga: int) -> tuple[bool, str]:
     return changed, html
 
 
+def run(ligen: list[int] | None = None) -> None:
+    for liga in ligen or [1]:
+        changed, html = collect(liga)
+        log.info("[ligainsider] Liga %d: %d Bytes, changed=%s", liga, len(html), changed)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--liga", type=int, choices=(1, 2, 3), action="append",
-                         help="Nur diese Liga(en); ohne Angabe alle drei")
+    parser.add_argument("--liga", type=int, choices=(1,), action="append",
+                         help="Nur diese Liga(en); ohne Angabe Liga 1 (einzige verfügbare)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s", stream=sys.stdout)
 
-    ligen = args.liga or [1, 2, 3]
-    for liga in ligen:
-        changed, html = collect(liga)
-        log.info("[ligainsider] Liga %d: %d Bytes, changed=%s", liga, len(html), changed)
+    run(args.liga)
     return 0
 
 

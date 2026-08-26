@@ -231,6 +231,49 @@ def match_ranking_players(conn) -> int:
     return len(matches)
 
 
+def run(kategorie_filter: list[str] | None = None, match_only: bool = False, match: bool = True) -> tuple[int, int, int]:
+    """Gibt (n_seiten, n_zeilen, n_matched) zurück. match_only=True überspringt
+    das Parsen komplett (nur Namens-/Vereinsabgleich, wie main() mit --match).
+    match=False lässt den abschließenden Abgleich nach dem Parsen weg (wie
+    main() mit --no-match); bei match_only ignoriert."""
+    conn = db.get_connection()
+    try:
+        if match_only:
+            n_matched = match_ranking_players(conn)
+            log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
+            return 0, 0, n_matched
+
+        payloads = _latest_payloads(conn, kategorie_filter)
+        if not payloads:
+            log.warning("Keine Ranking-Rohpayloads vorhanden -- erst ligainsider_ranking_scraper.py laufen lassen")
+            return 0, 0, 0
+
+        n_seiten = n_zeilen = 0
+        for url, html in payloads:
+            m = URL_RE.search(url)
+            if not m:
+                log.warning("URL passt nicht ins erwartete Muster, übersprungen: %s", url)
+                continue
+            liga = LIGA_FROM_PFAD[m.group(1)]
+            kategorie = m.group(2)
+            saison = f"{m.group(3)}-{m.group(4)}"
+            rows = parse_ranking(html, kategorie, liga, saison)
+            n_spieler = store_ranking(conn, kategorie, liga, saison, rows)
+            n_seiten += 1
+            n_zeilen += len(rows)
+            log.info("  %-24s %s: %d Spieler", kategorie, saison, n_spieler)
+        conn.commit()
+        log.info("Fertig: %d Seiten verarbeitet, %d Metrik-Zeilen gesamt", n_seiten, n_zeilen)
+
+        n_matched = 0
+        if match:
+            n_matched = match_ranking_players(conn)
+            log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
+        return n_seiten, n_zeilen, n_matched
+    finally:
+        conn.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kategorie", action="append", help="Nur diese Kategorie(n); ohne Angabe alle gesammelten")
@@ -241,42 +284,9 @@ def main() -> int:
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s", stream=sys.stdout)
 
-    conn = db.get_connection()
-
-    if args.match:
-        n_matched = match_ranking_players(conn)
-        log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
-        conn.close()
-        return 0
-
-    payloads = _latest_payloads(conn, args.kategorie)
-    if not payloads:
-        log.warning("Keine Ranking-Rohpayloads vorhanden -- erst ligainsider_ranking_scraper.py laufen lassen")
-        conn.close()
-        return 1
-
-    n_seiten = n_zeilen = 0
-    for url, html in payloads:
-        m = URL_RE.search(url)
-        if not m:
-            log.warning("URL passt nicht ins erwartete Muster, übersprungen: %s", url)
-            continue
-        liga = LIGA_FROM_PFAD[m.group(1)]
-        kategorie = m.group(2)
-        saison = f"{m.group(3)}-{m.group(4)}"
-        rows = parse_ranking(html, kategorie, liga, saison)
-        n_spieler = store_ranking(conn, kategorie, liga, saison, rows)
-        n_seiten += 1
-        n_zeilen += len(rows)
-        log.info("  %-24s %s: %d Spieler", kategorie, saison, n_spieler)
-    conn.commit()
-    log.info("Fertig: %d Seiten verarbeitet, %d Metrik-Zeilen gesamt", n_seiten, n_zeilen)
-
-    if not args.no_match:
-        n_matched = match_ranking_players(conn)
-        log.info("Matching: %d Ranking-Spieler neu mit kicker-IDs verknüpft", n_matched)
-
-    conn.close()
+    n_seiten, _, _ = run(args.kategorie, match_only=args.match, match=not args.no_match)
+    if not args.match and n_seiten == 0:
+        return 1  # keine Rohpayloads vorhanden, siehe Warnung oben
     return 0
 
 

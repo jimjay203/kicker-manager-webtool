@@ -119,27 +119,33 @@ def store_meldungen(conn: sqlite3.Connection, rows: list[dict], abgerufen_am: st
     return n
 
 
-def main() -> int:
+def run(ligen: list[int] | None = None) -> None:
     from ligainsider_scraper import URLS
 
+    conn = db.get_connection()
+    try:
+        for liga in (ligen or [1]):
+            payload = latest_payload(conn, URLS[liga])
+            if payload is None:
+                log.warning("[extract] Liga %d: kein Rohpayload vorhanden, erst ligainsider_scraper.py laufen lassen", liga)
+                continue
+            html, fetched_at = payload
+            rows = parse_rows(html)
+            neu = store_meldungen(conn, rows, datetime.now(timezone.utc).isoformat())
+            conn.commit()
+            log.info("[extract] Liga %d: %d Zeilen geparst, %d neue Meldungen", liga, len(rows), neu)
+    finally:
+        conn.close()
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--liga", type=int, choices=(1, 2, 3), action="append")
+    parser.add_argument("--liga", type=int, choices=(1,), action="append")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s", stream=sys.stdout)
 
-    conn = db.get_connection()
-    for liga in (args.liga or [1, 2, 3]):
-        payload = latest_payload(conn, URLS[liga])
-        if payload is None:
-            log.warning("[extract] Liga %d: kein Rohpayload vorhanden, erst ligainsider_scraper.py laufen lassen", liga)
-            continue
-        html, fetched_at = payload
-        rows = parse_rows(html)
-        neu = store_meldungen(conn, rows, datetime.now(timezone.utc).isoformat())
-        conn.commit()
-        log.info("[extract] Liga %d: %d Zeilen geparst, %d neue Meldungen", liga, len(rows), neu)
-    conn.close()
+    run(args.liga)
     return 0
 
 

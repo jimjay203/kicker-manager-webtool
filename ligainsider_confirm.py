@@ -91,6 +91,28 @@ def suggest_matches(conn) -> pd.DataFrame:
     return pending
 
 
+def verknuepfe(conn, player_extern: str, player_id: str, method: str = "manuell",
+               konfidenz: int | None = None) -> None:
+    """Nur die ID-Zuordnung kicker <-> LigaInsider schreiben, ohne
+    Statusmeldung. Bewusst getrennt von `accept()`: die Verknüpfung ist eine
+    reine Stammdaten-Zuordnung und wird auch dort gebraucht, wo es gar keine
+    Meldung gibt -- etwa für Spieler aus den Kaderseiten
+    (`ligainsider_kader_ingest.py`), die nie verletzt gemeldet wurden. Vorher
+    steckte beides in `accept()` und war deshalb ohne `meldung_id` nicht
+    nutzbar."""
+    conn.execute(
+        """
+        INSERT INTO ligainsider.xref_player (player_id, quelle, externe_id, methode, konfidenz)
+        VALUES (?, 'ligainsider', ?, ?, ?)
+        ON CONFLICT (player_id, quelle) DO UPDATE SET
+            externe_id = excluded.externe_id, methode = excluded.methode,
+            konfidenz = excluded.konfidenz
+        """,
+        (player_id, player_extern, method, konfidenz if konfidenz is not None
+         else (80 if method == "manuell" else 70)),
+    )
+
+
 def accept(conn, meldung_id: int, player_id: str, method: str = "manuell") -> None:
     row = conn.execute(
         "SELECT player_extern, status_code, grund FROM ligainsider.meldung WHERE id = ?", (meldung_id,)
@@ -100,14 +122,7 @@ def accept(conn, meldung_id: int, player_id: str, method: str = "manuell") -> No
     player_extern, status_code, grund = row
     now = datetime.now(timezone.utc).isoformat()
 
-    conn.execute(
-        """
-        INSERT INTO ligainsider.xref_player (player_id, quelle, externe_id, methode, konfidenz)
-        VALUES (?, 'ligainsider', ?, ?, ?)
-        ON CONFLICT (player_id, quelle) DO UPDATE SET externe_id = excluded.externe_id, methode = excluded.methode
-        """,
-        (player_id, player_extern, method, 80 if method == "manuell" else 70),
-    )
+    verknuepfe(conn, player_extern, player_id, method)
 
     # Historisierung: alte 'aktuelle' Zeile schließen, neue anlegen (schema_planner.sql).
     conn.execute(

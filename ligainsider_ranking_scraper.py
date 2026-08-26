@@ -65,6 +65,27 @@ def collect(liga: int, kategorie: str, saison_von: int) -> tuple[bool, int]:
     return changed, len(html)
 
 
+def run(liga: int = 1, kategorien: list[str] | None = None, saison_ab: int = 2020, saison_bis: int = 2026) -> int:
+    kategorien = kategorien or KATEGORIEN
+    saisons = list(range(saison_ab, saison_bis + 1))
+    log.info(
+        "[ranking] Liga %d, %d Kategorien x %d Saisons = %d Abrufe",
+        liga, len(kategorien), len(saisons), len(kategorien) * len(saisons),
+    )
+
+    n_changed = 0
+    for kategorie in kategorien:
+        for saison_von in saisons:
+            changed, n_bytes = collect(liga, kategorie, saison_von)
+            n_changed += changed
+            log.info(
+                "  %-24s %d-%d: %6d Bytes%s",
+                kategorie, saison_von, saison_von + 1, n_bytes, " (neu)" if changed else "",
+            )
+    log.info("[ranking] Fertig: %d von %d Seiten neu/geändert", n_changed, len(kategorien) * len(saisons))
+    return n_changed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--liga", type=int, choices=(1, 2, 3), default=1)
@@ -79,23 +100,7 @@ def main() -> int:
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(message)s", stream=sys.stdout)
 
-    kategorien = args.kategorie or KATEGORIEN
-    saisons = list(range(args.saison_ab, args.saison_bis + 1))
-    log.info(
-        "[ranking] Liga %d, %d Kategorien x %d Saisons = %d Abrufe",
-        args.liga, len(kategorien), len(saisons), len(kategorien) * len(saisons),
-    )
-
-    n_changed = 0
-    for kategorie in kategorien:
-        for saison_von in saisons:
-            changed, n_bytes = collect(args.liga, kategorie, saison_von)
-            n_changed += changed
-            log.info(
-                "  %-24s %d-%d: %6d Bytes%s",
-                kategorie, saison_von, saison_von + 1, n_bytes, " (neu)" if changed else "",
-            )
-    log.info("[ranking] Fertig: %d von %d Seiten neu/geändert", n_changed, len(kategorien) * len(saisons))
+    run(args.liga, args.kategorie, args.saison_ab, args.saison_bis)
     return 0
 
 
