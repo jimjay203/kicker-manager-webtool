@@ -1,11 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, datum, type IngestStatus, type Modellguete, type Regelpruefung } from "../api";
+
+const AKTIONEN: { quelle: string; label: string }[] = [
+  { quelle: "kicker", label: "kicker aktualisieren" },
+  { quelle: "ligainsider_sammeln", label: "LigaInsider sammeln" },
+  { quelle: "ligainsider_extrahieren", label: "LigaInsider extrahieren" },
+  { quelle: "ligainsider_ranking", label: "LigaInsider-Ranking aktualisieren" },
+];
 
 export function DatenpflegePage() {
   const [status, setStatus] = useState<IngestStatus | null>(null);
   const [regel, setRegel] = useState<Regelpruefung | null>(null);
   const [modell, setModell] = useState<Modellguete | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const laden = () => {
     api.ingestStatus
@@ -20,14 +28,57 @@ export function DatenpflegePage() {
     api.ingestStatus.modellguete().then(setModell).catch((e) => setError(e.message));
   }, []);
 
+  // Solange ein Lauf "läuft", alle 3s erneut abfragen, damit der Nutzer
+  // nicht manuell neu laden muss, um das Ende eines ~40s-Laufs zu sehen.
+  useEffect(() => {
+    const laeuft = status?.aktueller_lauf.status === "läuft";
+    if (laeuft && pollRef.current === null) {
+      pollRef.current = setInterval(laden, 3000);
+    } else if (!laeuft && pollRef.current !== null) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+    return () => {
+      if (pollRef.current !== null) {
+        clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [status?.aktueller_lauf.status]);
+
+  const laeuft = status?.aktueller_lauf.status === "läuft";
+
   const trigger = async (quelle: string) => {
-    const res = await api.ingestStatus.trigger(quelle);
-    setStatus((prev) => (prev ? { ...prev, aktueller_lauf: res as IngestStatus["aktueller_lauf"] } : prev));
+    setError(null);
+    try {
+      const res = await api.ingestStatus.trigger(quelle);
+      setStatus((prev) => (prev ? { ...prev, aktueller_lauf: res as IngestStatus["aktueller_lauf"] } : prev));
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   return (
     <div>
       {error && <p className="error-state">Fehler: {error}</p>}
+
+      <div className="card" style={{ marginBottom: "var(--space-4)" }}>
+        <span className="card-kicker">Aktion</span>
+        <h3>Aktualisieren</h3>
+        <p className="footnote">
+          Vor jedem Lauf wird die betroffene Datenbank gesichert (data/backups/); bei kicker prüft eine
+          Plausibilitätsprüfung, ob ein Rückgang der Werte der erwartete Saisonstart-Umbruch ist oder ein
+          fehlerhafter Abruf — im Zweifel wird nichts geschrieben. LigaInsider-Ranking (22 Kategorien, Saisons ab
+          2020) dauert wegen der vielen Einzelabrufe rund 5 Minuten.
+        </p>
+        <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
+          {AKTIONEN.map((a) => (
+            <button key={a.quelle} className="btn-secondary" disabled={laeuft} onClick={() => trigger(a.quelle)}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="card" style={{ marginBottom: "var(--space-4)" }}>
         <span className="card-kicker">Zustand</span>
@@ -40,7 +91,6 @@ export function DatenpflegePage() {
                 <th>Quelle</th>
                 <th>Letzter Abruf</th>
                 <th className="num">Anzahl Abrufe</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -49,11 +99,6 @@ export function DatenpflegePage() {
                   <td>{q.quelle}</td>
                   <td>{datum(q.letzter_abruf)}</td>
                   <td className="num">{q.n_abrufe}</td>
-                  <td>
-                    <button className="btn-secondary" onClick={() => trigger(q.quelle)}>
-                      Jetzt abrufen
-                    </button>
-                  </td>
                 </tr>
               ))}
             </tbody>
@@ -64,7 +109,9 @@ export function DatenpflegePage() {
       {status?.aktueller_lauf.status && (
         <div className="card" style={{ marginBottom: "var(--space-4)" }}>
           <span className="card-kicker">Letzter Trigger</span>
-          <h3>{status.aktueller_lauf.quelle}</h3>
+          <h3>
+            {status.aktueller_lauf.quelle} — {status.aktueller_lauf.status}
+          </h3>
           <p>{status.aktueller_lauf.meldung}</p>
           <p className="footnote">Gestartet: {datum(status.aktueller_lauf.gestartet_am)}</p>
         </div>

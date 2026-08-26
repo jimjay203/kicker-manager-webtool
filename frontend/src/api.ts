@@ -375,6 +375,16 @@ export function datum(iso: string | null): string {
   return new Date(iso).toLocaleString("de-DE");
 }
 
+// Diakritika-unempfindlicher Textvergleich (z. B. Namensfilter) -- NFKD
+// zerlegt Buchstabe+Akzent, die kombinierenden Zeichen (U+0300-U+036F)
+// werden anschließend entfernt.
+export function normalize(s: string): string {
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 export const POSITION_LABEL: Record<Position, string> = {
   GOALKEEPER: "TW",
   DEFENDER: "ABW",

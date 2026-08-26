@@ -415,6 +415,158 @@ input, select {
   color: var(--text);
 }
 
+/* Sortierbare Tabellenköpfe (SpielerPage.tsx). Der Button erbt die
+   th-Optik statt eigene mitzubringen, damit Klick-/Tastaturziel und
+   Schriftbild identisch zum bisherigen <th>-Text bleiben. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.th-sort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+th.num .th-sort {
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.th-sort .icon {
+  font-size: var(--text-sm) !important;
+  opacity: 0.35;
+}
+
+th[aria-sort="ascending"] .th-sort,
+th[aria-sort="descending"] .th-sort {
+  color: var(--accent);
+}
+
+th[aria-sort="ascending"] .th-sort .icon,
+th[aria-sort="descending"] .th-sort .icon {
+  opacity: 1;
+}
+
+/* Eigener Filterbereich (SpielerPage.tsx) -- eine Card mit einem Feld pro
+   Tabellenspalte, oberhalb der Tabelle statt im engen Tabellenkopf, damit
+   Platzhalter/Einheiten nicht abgeschnitten werden und Mehrfachauswahl
+   (Chips) möglich ist. */
+.filter-raster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.filter-feld {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.filter-feld-breit {
+  grid-column: span 2;
+}
+
+.filter-feld-label {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.filter-bereich {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.filter-bereich input {
+  width: 100%;
+  min-width: 0;
+  text-align: right;
+}
+
+.filter-fuss {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+/* Durchsuchbares Spieler-Dropdown (PlayerCombobox.tsx) -- ersetzt rohe
+   "pl-k..."-Texteingaben in der Meldungen-Prüfliste. */
+.combobox {
+  position: relative;
+  display: inline-block;
+}
+
+.combobox-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  min-width: 260px;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+
+.combobox-option {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+.combobox-option.active {
+  background: var(--surface-2);
+}
+
+.combobox-option.selected {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.combobox-option-meta {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.combobox-empty {
+  padding: var(--space-2) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .empty-state, .error-state {
   text-align: center;
   padding: var(--space-8);

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, datum, type Meldung } from "../api";
+import { api, datum, type Meldung, type Spieler } from "../api";
+import { PlayerCombobox } from "../PlayerCombobox";
 
 export function MeldungenPage() {
   const [status, setStatus] = useState<"offen" | "erledigt">("offen");
   const [meldungen, setMeldungen] = useState<Meldung[] | null>(null);
   const [spielerIdEingabe, setSpielerIdEingabe] = useState<Record<number, string>>({});
+  const [spieler, setSpieler] = useState<Spieler[]>([]);
 
   const laden = () => {
     setMeldungen(null);
@@ -12,6 +14,14 @@ export function MeldungenPage() {
   };
 
   useEffect(laden, [status]);
+  // Einmalig laden, für die PlayerCombobox (Namen zu den kicker-IDs) und die
+  // "erledigt"-Ansicht (welcher Spieler wurde zugeordnet).
+  useEffect(() => {
+    api.players.liste(1).then((d) => setSpieler(d.spieler));
+  }, []);
+
+  const spielerName = (playerId: string | null) =>
+    playerId ? (spieler.find((s) => s.player_id === playerId)?.name ?? playerId) : null;
 
   const bestaetigen = async (id: number, playerId: string | undefined) => {
     if (!playerId) return;
@@ -72,6 +82,7 @@ export function MeldungenPage() {
                 <th>Grund</th>
                 <th>Abgerufen</th>
                 {status === "offen" && <th>Zuordnung</th>}
+                {status === "erledigt" && <th>Zugeordneter Spieler</th>}
               </tr>
             </thead>
             <tbody>
@@ -85,13 +96,12 @@ export function MeldungenPage() {
                   {status === "offen" && (
                     <td>
                       <div style={{ display: "flex", gap: "var(--space-1)", alignItems: "center" }}>
-                        <input
-                          placeholder={m.suggested_player_id ? `Vorschlag: ${m.suggested_player_id}` : "pl-k..."}
-                          value={spielerIdEingabe[m.meldung_id] ?? m.suggested_player_id ?? ""}
-                          onChange={(e) =>
-                            setSpielerIdEingabe((prev) => ({ ...prev, [m.meldung_id]: e.target.value }))
+                        <PlayerCombobox
+                          players={spieler}
+                          value={spielerIdEingabe[m.meldung_id] ?? m.suggested_player_id ?? null}
+                          onChange={(playerId) =>
+                            setSpielerIdEingabe((prev) => ({ ...prev, [m.meldung_id]: playerId ?? "" }))
                           }
-                          style={{ width: 130 }}
                         />
                         {m.confidence != null && <span className="tag neutral">{(m.confidence * 100).toFixed(0)} %</span>}
                         <button
@@ -106,6 +116,7 @@ export function MeldungenPage() {
                       </div>
                     </td>
                   )}
+                  {status === "erledigt" && <td>{spielerName(m.zugeordnet_player_id) ?? "–"}</td>}
                 </tr>
               ))}
             </tbody>
