@@ -164,7 +164,9 @@ Die Redaktion berücksichtigt laut FAQ **Vorjahresleistung und individuelles Pot
 
 ### 5.1 LigaInsider
 
-Eine URL pro Liga liefert alle Vereine gruppiert, serverseitig gerendert, kein JavaScript nötig: `/bundesliga/verletzte-und-gesperrte-spieler/`, analog `/2-bundesliga/…`.
+Eine URL pro Liga liefert alle Vereine gruppiert, serverseitig gerendert, kein JavaScript nötig: `/bundesliga/verletzte-und-gesperrte-spieler/`.
+
+> **In diesem Webtool-Repo:** die analogen Seiten für 2. und 3. Liga (`/2-bundesliga/…`, `/3-liga/…`) existieren bei LigaInsider nicht mehr (404) -- `ligainsider_scraper.py`/`ligainsider_extract.py` laufen deshalb nur noch gegen Liga 1.
 
 **Entscheidend: Spieler- und Vereins-IDs stecken in den Links** (`/emre-can_1812/`, `/borussia-dortmund/14/`). Es wird also **nicht über Namen gematcht, sondern einmalig über IDs** — danach ist die Zuordnung zu `pl-k...` dauerhaft stabil, auch bei Vereinswechsel und Umlautschreibweisen.
 
@@ -506,6 +508,92 @@ auf spürbar kleinerer Stichprobe (Torwart nur ~17-20 Spieler je Saison ligaweit
 Angriffsmodell, entsprechend weniger belastbar. Kein UI, keine Anbindung an
 `v_kaufliste` — reine Analyse/Export in diesem Durchlauf.
 
+### 9.6 Gesamteinschätzung und Einsatzzeit (`analysis_gesamteinschaetzung.py`, `analysis_einsatzzeit.py`)
+
+Die Punkteprognose aus 9.2 allein reicht für den Kaderbau nicht: sie sagt, was ein
+Spieler *bei normalem Verlauf* holt, nicht wie sicher er überhaupt spielt und nicht, ob
+die kicker-Note ihn systematisch über- oder unterbewertet.
+`analysis_gesamteinschaetzung.py` führt drei Bestandteile zu einer Zahl je Spieler
+zusammen und schreibt sie nach `model_gesamteinschaetzung`:
+
+```
+punkteausbeute_final = max(0, punkte_basis + punkte_notekorrektur + punkte_qualitativ_delta)
+```
+
+- **`punkte_basis`** — die Prognose aus `model_points_prediction` (9.2).
+- **`punkte_notekorrektur`** — das Note-Bias-Residuum aus 9.5, mit `0,04 Punkte je
+  Residuumseinheit` (Rohnotenskala 100–600, **nicht** Note 1,0–6,0) in Punkte übersetzt
+  und mit der Konfidenz skaliert. Die Domain `'spielebene'` **ersetzt** die älteren
+  Domains, statt zu ihnen addiert zu werden — sonst zählt derselbe Effekt zweimal.
+- **`punkte_qualitativ_delta`** — Zu-/Abschlag aus der `talent`-Annotation über
+  `QUALITATIV_DELTA`, ebenfalls mit der Konfidenz skaliert.
+
+Spieler mit `einsatzverein = 'KEINER'` (Ligaabgang, siehe 6) werden hart auf 0 gesetzt:
+Nach Regel 3.6 bleiben sie im Kader wählbar, können aber nicht mehr punkten.
+
+`analysis_einsatzzeit.py` schätzt daneben per Logit-Regression die erwartete Startelf-
+und Einsatzquote und verdichtet sie zu einem `einsatzsicherheit_score` (0–100) in
+`model_einsatzzeit_prediction`. Er geht **nicht** in die Punktzahl ein, sondern ist eine
+zweite, unabhängige Achse für Regel 5 (im 0,5-Mio.-Segment zählt Einsatzwahrscheinlichkeit
+mehr als Qualität).
+
+### 9.7 Annotationspipeline — woher die Rolleneinschätzungen kommen
+
+Die `talent`-Annotation ist kein Beiwerk, sondern entscheidet in
+`analysis_points_forecast.py` mit, **welcher Modellpfad** für einen Spieler gilt
+(Stammspieler-Basislinie statt Übergangsregression bei Torhütern und Aufsteigern, siehe
+12). Eine fehlende Annotation ist deshalb keine neutrale Aussage — sie ist eine
+ungeprüfte. Ziel ist Vollständigkeit: **alle** Liga-1-Spieler der Zielsaison haben eine.
+
+Drei Skripte, absteigend nach Belegqualität:
+
+1. **`annotate_startelf_ligainsider.py`** — die voraussichtlichen Startelf-Aufstellungen
+   aller 18 Vereine zum 1. Spieltag, als Datenstruktur im Modul hinterlegt und über eine
+   umlaut-/akzentnormalisierende Namensfunktion **mit Vereinsbeschränkung** zugeordnet.
+   Mehrdeutige Namen werden bewusst NICHT geschrieben, sondern gemeldet (Fall „Becker" bei
+   Schalke, „El Mala" in Köln) — dieselbe Lehre wie bei `torwart_trio`: nicht raten,
+   melden. Startelf → `gesetzt`, benannte Alternative → `aufwaerts`, Sonderlagen
+   (angeschlagen, offenes Duell, Langzeitverletzung) überschreiben beides.
+2. **Einzelrecherche per Websuche** über `annotate_talent.py` für Fälle, in denen die
+   Prognose der Vorsaison widerspricht — konkret alle Spieler mit ≥24 Startelfeinsätzen,
+   die nicht mehr in der Startelf stehen (Andrich, Romulo, Theate, Scally, Hranáč …).
+3. **`annotate_kadertiefe.py`** — der Rest, abgeleitet aus Startelfprognose plus
+   Startelfeinsätzen der Vorsaison. **Bewusst nicht pauschal `rotation`:**
+   `P_STARTELF['rotation'] = 0,40` ist für einen dritten Torhüter viel zu hoch — gemessen
+   hebt eine Rotations-Annotation einen 0,8-Mio.-Torhüter von 5 auf 29 erwartete Punkte,
+   also eine Aufwertung durch Nichtwissen. Torhüter werden deshalb nach Vereinsrang
+   eingestuft (Nr. 2 → `rotation`, Nr. 3+ → `abgeschlagen`), Feldspieler nach
+   Startelfeinsätzen der Vorsaison.
+
+Konfidenzen der abgeleiteten Stufe liegen bei 45–65, weil eine Startelfprognose eine
+**Momentaufnahme des 1. Spieltags** ist. Alles wird historisiert (`gueltig_ab`/
+`gueltig_bis`), nie überschrieben — damit ist am Saisonende auswertbar, wie gut die
+Einschätzungen vom Vortag des Saisonstarts waren.
+
+### 9.8 Kaderbau-Grundlage (`optimizer_kaderbasis.py`)
+
+Materialisiert zwei Tabellen, damit nicht jeder Optimierungslauf denselben Pool neu und
+womöglich anders zusammenbaut (Begründung im Moduldocstring und in 6):
+
+- **`kader_kandidat`** — je Spieler eine Zeile mit rund zwei Dutzend Merkmalen aus vier
+  angehängten Datenbanken, inklusive der **liga-gefilterten** Bootstrap-Kennzahlen und
+  einem `hat_echte_historie`-Flag. Letzteres macht sofort sichtbar, wessen Werte gemessen
+  und wessen geschätzt sind.
+- **`torwart_trio`** — für **jeden** Verein mit mindestens drei Torhütern das beste Trio,
+  per Konstruktion vollständig; `kicker_validate.py` (Prüfung 7) schlägt Alarm, wenn ein
+  Verein fehlt.
+
+Reihenfolge der Batchläufe nach jeder Datenänderung:
+
+```
+python3 analysis_note_bias.py
+python3 analysis_points_forecast.py
+python3 analysis_einsatzzeit.py
+python3 analysis_gesamteinschaetzung.py
+python3 optimizer_kaderbasis.py
+python3 kicker_validate.py
+```
+
 ## 10. Regel-Audit (Stufe 0, blockiert alles andere) — erledigt
 
 Wenn die Punkteregeln nicht in allen Saisons gleich sind, ist jede saisonübergreifende Auswertung falsch — und zwar unauffällig falsch. Erwartete Werte stehen in 3.3.
@@ -596,8 +684,18 @@ Damit sie nicht wieder eingeschleppt werden:
 - **Ein zu enger Join verwirft interessante Spieler.** Der erste Punkteprognose-Lauf jointe per INNER JOIN auf die Vorsaison und verlor dadurch alle Spieler ohne 2025er-Datensatz — gerade Eigengewächse und Neuzugänge, oft die günstigsten Kandidaten. Seitdem LEFT JOIN von der vollen Zielkader-Grundgesamtheit aus, mit `hat_vorsaison`-Flag statt stillem Verwerfen.
 - **`marketValue: 999000000` ist ein Sentinel, kein echter Marktwert.** Vom Nutzer entdeckt (unrealistisch hohe Werte in der DB aufgefallen), gegen die Rohdaten verifiziert: tritt ausschließlich bei Spielern mit leerem `ratingBreakDown` auf (kein Vorsaison-Datensatz — dieselbe Situation wie Falle 2, nur beim Marktwert statt bei den Ratings, kicker verwendet hier aber `999000000` statt `null`). Betraf 395 `player_season`-Zeilen über alle Saisons (nur 9 davon in der aktuellen Saison 2026, der Rest in der Preismodell-Trainingshistorie 2020–2025) — und **hat das Preisresiduen-Modell massiv verzerrt**: R² sprang nach der Korrektur von 0,23/0,20/0,09 auf **0,81/0,75/0,69** (Liga 1/2/3). `kmgr.ingest.kicker._normalize_market_value` wandelt den Sentinel jetzt beim Ingest in `NULL`; die bereits geladene DB wurde einmalig per `UPDATE` nachkorrigiert, Preis- und Kaufliste-Jobs liefen neu. Die Punkteprognose war nicht betroffen (nutzt `market_value` nicht als Prädiktor). **Lehre:** ein unrealistisch aussehender Wert in der DB ist eher ein echter Quellen-Sentinel als ein Ingest-Bug — aber unbedingt gegen die Rohdaten verifizieren und dann konsequent auf `NULL` normalisieren, nicht als Ausreißer stehen lassen.
 
+- **Die Übergangsregression ist für Torhüter strukturell unbrauchbar.** Sie gibt der Position den negativsten Dummy von allen (DEF/MID/FOR liegen +0,43 bis +0,51 auf der Log-Skala darüber): 206 Punkte Vorsaison ergaben für einen Torwart 82, für einen Mittelfeldspieler 137 — genau verkehrt herum. Ursache ist die Zweigipfligkeit: wer spielt, holt viel, wer nicht spielt, holt nichts, und die log-lineare Regression mittelt beide Gipfel über die vielen punktlosen Ersatztorhüter hinweg. Real gemessen an 37 Torwart-Stammsaisons 2021–2024: Median 210 Punkte, 62 % bleiben Stammspieler — die **höchste** Beständigkeit aller Positionen. Torhüter mit recherchierter Rolle laufen deshalb über die Stammspieler-Basislinie, nicht über die Regression.
+- **Eine Liga-2-Vorsaison ist kein Liga-1-Prädiktor — auch nicht mit Aufsteiger-Dummy.** Die Dummy fängt den *durchschnittlichen* Aufsteiger auf, nicht einen mit belegtem Stammplatz. Aufgefallen an den Aufsteiger-Torhütern Karius, Noll und Kristof: alle als gesetzte Nummer eins recherchiert (Konfidenz 80), aus der Regression aber 25–34 Punkte. Dieselbe Falle wie der fehlende Liga-Filter im Simulator (Liga-2/3-Punkte zählten wie Bundesligapunkte).
+- **Der Anti-Shrinkage-Blend darf nur nach der Regression laufen.** Der 50/50-Blend mit dem Dreijahres-Prior (9.2, Punkt 2) korrigiert die Schrumpfung der *Regression*. Läuft die Prognose über die Stammspieler-Basislinie, ist sie nie durch die Regression gegangen — und der Prior misst genau die Reservistenzeit, aus der der Spieler gerade herauskommt. Gemessen an Werders Karl Hein: 142 Punkte aus der Basislinie, durch den Blend auf 80 halbiert, die Korrektur also zur Hälfte wieder aufgehoben.
+- **Eine Vorsaison mit wenigen Startelfeinsätzen misst Einsatzzeit, nicht Qualität.** Für einen Spieler mit 5–14 Starts, der für die neue Saison als Stammspieler recherchiert ist, unterschätzt die rohe Saisonsumme die Folgesaison um 84 Punkte (gemessen an 40 solchen Fällen 2021–2024). Die Fortschreibung „Punkte je Start × 28" senkt den Bias auf 27 und den MAE von 84 auf 51.
+- **Eine Trio-Heuristik kann die eigentliche Nummer eins herausoptimieren.** Die Regel „bester Torhüter plus die zwei billigsten" ließ beim VfB Stuttgart (vier Torhüter) ausgerechnet Dennis Seimen draußen, weil er als Verletzter zum 1. Spieltag die schwächere Prognose hatte. Das Trio kostete 1,8 statt 3,9 Mio., deckte aber 29 von 34 Spieltagen nicht ab. Vom Nutzer gefunden. Seitdem werden **alle** Dreier-Teilmengen aufgezählt (bei ≤5 Torhütern maximal 10 Kombinationen) und ein Trio wird nach der Summe der Punkte **aller drei** bewertet — innerhalb eines Vereins schließen sie einander aus, ihre Saisonerwartungen liegen also auf disjunkten Zeiträumen. Erst damit fällt ein Trio ohne den echten Stammtorwart im Vergleich durch. **Lehre, dieselbe wie beim 5-von-18-Trio-Sweep:** aufzählen statt heuristisieren, wo die Kombinatorik es zulässt.
+- **Nur 25–36 % der Neuzugänge werden im ersten Jahr Stammspieler.** Gemessen an 689 Spielern mit ihrer ersten Liga-1-Saison 2021–2025 — selbst über 3,0 Mio. Marktwert nur 36 %. Wer es wurde, kam im Median auf 150–165 Punkte, wer nicht, auf 48–72. `P_STARTELF['gesetzt'] = 0,85` liegt damit weit über der Basisrate und ist nur gerechtfertigt, wenn die Recherche echte Stammspieler deutlich besser trifft als der Marktwert allein. Ungeprüft; die Historisierung der Annotationen macht die Auswertung am Saisonende möglich.
+
 ## 13. Offene Punkte
 
+- **`P_STARTELF['gesetzt'] = 0,85` ist ungeprüft** und liegt weit über der historischen Basisrate von 25–36 % (siehe 12). Am Saisonende gegen die historisierten Annotationen vom 26.08.2026 auswerten: Anteil der `gesetzt`-Einstufungen, die tatsächlich ≥24 Startelfeinsätze erreicht haben.
+- **`torwart_trio.trio_punkte` ist eine Obergrenze, keine Prognose.** Die drei Einzelprognosen entstehen unabhängig und partitionieren die Saison nicht sauber (ein `gesetzt`-Keeper mit P 0,85 und ein `aufwaerts`-Vertreter mit P 0,65 ergeben zusammen mehr als eine Saison). Wo der Wechsel belegt ist (Stuttgart), trifft die Summe zu; sonst überschätzt sie. Für die Reihenfolge unkritisch, weil der Stammkeeper das Verhältnis dominiert.
+- **Offene Transfers zum Datenstand 26.08.2026** (Fenster schließt am 31.08.): Atubolus Leihe nach Frankfurt ist eingefädelt, aber nicht offiziell; zu Zetterers Wechsel nach Leeds widersprechen sich SPORT1-Meldung und Berater-Dementi. Beide sind als `einsatzverein`-Annotation mit abgesenkter Konfidenz (60 bzw. 55) hinterlegt und nach Transferschluss nachzuziehen.
 - Simulator nutzt den eigenen `player_match`-Bootstrap als Verfügbarkeits-Näherung; die in 5.1 vorgesehene, gegen die Historie kalibrierte Acht-Stufen-Einsatzwahrscheinlichkeit aus dem LigaInsider-Statusvokabular ist noch nicht eingebaut.
 - `kmgr.ligainsider.confirm` deckt aktuell nur Namens-/Vereinsabgleich für neue Zuordnungen ab; Liga 2/3 wurden beim Test nicht abgerufen (nur Liga 1).
 - Startelf-Prognosen: LigaInsider führt eine Serie „Top-Elf-Prognose" je Verein, Struktur noch nicht untersucht.

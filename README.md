@@ -14,12 +14,19 @@ von Anfang an (mehr als zwei Ansichten), eigene Design-Sprache.
 
 ## Vier Datenbanken -- Abnahmekriterium, keine Stilfrage
 
-- **`data/kicker.db`** -- Ergebnis der externen Ingest-Pipeline (Repo
-  `kicker-manager`, siehe PROJECT_CONTEXT.md Abschnitt 2). Dieses Webtool
-  öffnet sie **ausschließlich lesend**, erzwungen über SQLite-URI `mode=ro`
-  (siehe `db.py`) -- nicht nur Konvention, ein Schreibversuch schlägt
-  technisch fehl. Diese Datei muss vor dem ersten Start vorhanden sein; sie
-  wird von diesem Repo nie selbst erzeugt.
+- **`data/kicker.db`** -- wird von `kicker_ingest.py` befüllt (portiert aus
+  dem ehemals separaten Repo `kicker-manager`, siehe PROJECT_CONTEXT.md
+  Abschnitt 2, das Repo entfällt), per CLI oder über die Datenpflege-Seite
+  (Button "kicker aktualisieren" -> `/api/ingest-status/trigger`). Vor
+  jedem Lauf sichert `kicker_ingest_safety.py` die Datei
+  (`data/backups/`) und prüft, ob ein Rückgang der Werte der erwartete
+  Vorsaison->Live-Umbruch ist oder ein kaputter Abruf -- im Zweifelsfall
+  wird nichts geschrieben (`--force` erzwingt trotzdem). Der laufende
+  Webprozess selbst öffnet die Datei trotzdem **ausschließlich lesend**,
+  erzwungen über SQLite-URI `mode=ro` (siehe `db.py`) -- nicht nur
+  Konvention, ein Schreibversuch aus dem Anfrage-Pfad schlägt technisch
+  fehl. Diese Datei muss vor dem ersten Start einmal befüllt sein (siehe
+  "Setup" unten).
 - **`data/planner.db`** -- ausschließlich echte Handeingaben (Annotationen,
   Kaderentwürfe) plus gecachte Modell-/Simulationsläufe. Entsteht beim
   ersten Start automatisch (`db.init_db()`), ist jederzeit ohne
@@ -47,8 +54,11 @@ real aufgetretene Falle, die das verhindert.
 ## Setup (lokal, ohne Docker)
 
 ```bash
-# kicker.db muss vorher vorhanden sein, z. B. aus dem Ingest-Repo kopiert:
-cp /pfad/zum/kicker-manager-repo/data/kicker.db data/kicker.db
+# kicker.db muss vorher einmal befüllt sein -- entweder per CLI:
+python3 kicker_ingest.py --liga 1 --saison 2026
+# oder später über die Datenpflege-Seite im laufenden Webtool (Button
+# "kicker aktualisieren"). Alle Ligen/Saisons auf einmal: ohne --liga/--saison,
+# läuft dann gegen alle Einträge aus kicker_sources.toml (dauert entsprechend länger).
 
 # Backend
 cd backend && pip install -r requirements.txt && cd ..
@@ -68,11 +78,20 @@ docker compose up --build
 
 Startet einen Service unter `http://localhost:8000` -- API (`/api/...`) und
 gebautes Frontend aus einem Prozess. `./data` wird als Volume gemountet;
-`kicker.db` muss dort vor dem ersten Start liegen (siehe oben).
+`kicker.db` muss dort vor dem ersten Start liegen (siehe "Setup" oben, oder
+nach dem Start über die Datenpflege-Seite befüllen).
 
 ## Kommandos
 
 ```bash
+# kicker-Ingest (neue Saisons/Spieltage nachziehen; Backup + Plausibilitätsprüfung
+# laufen automatisch mit, siehe kicker_ingest_safety.py) -- ohne --liga/--saison
+# gegen alle Einträge in kicker_sources.toml
+python3 kicker_ingest.py --liga 1 --saison 2026
+python3 kicker_ingest.py --liga 1 --saison 2026 --dry-run --verbose  # nur prüfen, nichts schreiben
+python3 kicker_derive_player_season.py  # Kaderlücken bei Ligawechslern nachziehen (PROJECT_CONTEXT.md Abschnitt 2)
+python3 kicker_validate.py  # Regel-Audit/Konsistenzprüfungen gegen kicker.db
+
 # Preisresiduen + Punkteprognose (Batch-Jobs, schreiben CSV nach exports/
 # UND nach planner.db, Tabellen model_price_prediction/model_points_prediction --
 # Voraussetzung für Residuum/Prognose auf der Spielerseite und für den
@@ -99,6 +118,8 @@ python3 ligainsider_confirm.py --accept <meldung_id> --player pl-k...
 # xref_player automatisch über Namens-/Vereinsabgleich (kein Bestätigen-
 # Schritt wie bei Meldungen, siehe PROJECT_CONTEXT.md 9.5) -- läuft am Ende
 # von main() automatisch mit, --match allein wiederholt nur das Matching.
+# Auch als ein Button "LigaInsider-Ranking aktualisieren" über die
+# Datenpflege-Seite (Sammeln + Parsen + Matching in einem Lauf).
 python3 ligainsider_ranking_scraper.py
 python3 ligainsider_ranking_ingest.py
 python3 ligainsider_ranking_ingest.py --match
@@ -119,9 +140,15 @@ python3 understat_mirror.py
 ```
 db.py                        Verbindungsaufbau (planner.db main, kicker.db + understat.db ro, ligainsider.db rw angehängt)
 schema_planner.sql           Schema von planner.db
+schema_kicker.sql            Schema von kicker.db (portiert aus kicker-manager)
 schema_understat.sql         Schema von understat.db (Spiel-/Schussebene + gespiegelte Saison-Aggregate/xref)
 schema_ligainsider.sql       Schema von ligainsider.db (raw_payload, meldung, xref_player/team, ranking)
 views.sql                    Kennzahlen als TEMP VIEWs (PROJECT_CONTEXT.md Abschnitt 8)
+kicker_ingest.py             kicker.db-Ingest (Saison-/Spieltagsdateien), portiert aus kicker-manager
+kicker_ingest_safety.py      Backup vor jedem Lauf + Plausibilitätsprüfung (Vorsaison-Spiegel vs. kaputter Abruf), auch für LigaInsider-Backups genutzt
+kicker_derive_player_season.py  Kaderlücken bei Ligawechslern nachziehen (player_season aus player_match abgeleitet)
+kicker_validate.py           Regel-Audit/Konsistenzprüfungen gegen kicker.db, CLI-only
+kicker_sources.toml          Quellkonfiguration für kicker_ingest.py (Liga/Saison -> URL)
 analysis_price_residuals.py  Preisresiduen -- log-log-OLS je Liga
 analysis_points_forecast.py  Punkteprognose -- log-log-OLS je Zielliga
 analysis_note_bias.py        Note-Bias -- Ergebnis- vs. Prozessqualität, drei Domain-Modelle (OLS)
@@ -144,7 +171,7 @@ backend/
     annotations.py           Kapitäne/Schützen/Talente etc.
     neulinge.py               Wie performen Aufsteiger/Neuzugänge in der Bundesliga?
     vereine.py                 Weiße-Weste-Quote, Tore, xGA, xpts-Differenz je Verein
-    ingest_status.py            Datenpflege: Quellen, Regelprüfung, Modellgüte, Trigger-Platzhalter
+    ingest_status.py            Datenpflege: Quellen, Regelprüfung, Modellgüte, echter Trigger (kicker/LigaInsider, Hintergrund-Thread)
     news_queue.py                 Meldungen-Prüfliste (LigaInsider)
     spieltag.py                    Platzhalter, erst ab Saisonstart 28.08.2026 nutzbar
 frontend/
@@ -175,11 +202,17 @@ Regelprüfung und Modellgüte, Spieltag-Platzhalter, LigaInsider-Pipeline
 (Sammeln/Extrahieren/Vorschlagen/Bestätigen, gegen die echte Seite
 getestet).
 
-Noch offen: **kicker.db-Ingest selbst** (neue Spieltage/Saisons in
-`kicker.db` nachziehen) -- niedrigste Priorität, weil `data/kicker.db`
-bereits vollständig befüllt ist (21 Saisons, Liga 1-3) und kein akuter
-Funktionsverlust besteht; bis dahin bleibt `kicker.db` aus dem
-`kicker-manager`-Repo einzuspielen (siehe "Setup" oben).
+**kicker.db-Ingest ist jetzt in diesem Repo** (`kicker_ingest.py` +
+`kicker_ingest_safety.py` + `kicker_derive_player_season.py` +
+`kicker_validate.py`, portiert aus `kicker-manager`, das Repo entfällt
+damit vollständig) -- aktualisierbar per CLI oder über die
+Datenpflege-Seite (Buttons "kicker aktualisieren" / "LigaInsider sammeln"
+/ "LigaInsider extrahieren" / "LigaInsider-Ranking aktualisieren",
+`backend/routers/ingest_status.py`). Jeder Lauf sichert vorher die
+betroffene Datei (`data/backups/`); bei kicker verhindert eine
+Plausibilitätsprüfung, dass der bekannte Vorsaison-Spiegel-Umbruch
+(PROJECT_CONTEXT.md Abschnitt 2) mit einem kaputten/unvollständigen
+Abruf verwechselt und stillschweigend committet wird.
 
 Der granulare **understat-Ingest** (Spieler-pro-Spiel + Schüsse,
 `understat_ingest.py` -> `data/understat.db`, TEMP-Views `v_us_*` in
