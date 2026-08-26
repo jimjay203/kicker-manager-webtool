@@ -22,7 +22,28 @@ def solve_squad(
     forbidden_sets: list[set[str]] | None = None,
     min_difference: int = 2,
     club_limit: int | None = None,
+    gk_trio_same_club: bool = False,
+    position_budget: dict[str, float] | None = None,
 ) -> dict:
+    """`gk_trio_same_club` erzwingt alle Torhüter aus einem Verein
+    (Faustregel 'torwart_trio' in `kaderregel`: der Ersatzkeeper desselben
+    Klubs spielt genau dann, wenn der eigene Stammkeeper ausfällt).
+
+    Warum als Nebenbedingung statt das Trio von außen zu fixieren: wird das
+    Trio vorab gesetzt, ist es vom Budget-Abgleich ausgenommen -- der Solver
+    kann dann nicht mehr abwägen, ob die letzte Million im Tor oder im Feld
+    mehr Punkte bringt. Real ist genau dadurch ein zu teures Trio im Kader
+    gelandet, und ein handgetippter Sweep prüfte nur 5 der 18 möglichen
+    Vereine. Als Nebenbedingung zählt der Solver alle Vereine selbst auf und
+    entscheidet Trio und Feldbudget gemeinsam.
+
+    `position_budget` schreibt einzelnen Positionen ihr Gesamtbudget exakt
+    vor (z. B. {"DEFENDER": 15.0e6}). Gebraucht wird das für die
+    Grenznutzen-Analyse: das Positionsbudget wird um den Optimalwert herum
+    variiert und gemessen, wie viele Punkte eine zusätzliche Million dort
+    bringt. Im Optimum müssen diese Wechselkurse über alle Positionen nah
+    beieinander liegen (Äquimarginalprinzip) -- der überprüfbare Beleg,
+    dass Punkte je Million über ALLE Positionen abgewogen wurde."""
     locked_ids = locked_ids or set()
     excluded_ids = excluded_ids or set()
     forbidden_sets = forbidden_sets or []
@@ -63,9 +84,57 @@ def solve_squad(
         prob += pulp.lpSum(x[i] for i in idx) == quota
 
     if club_limit is not None:
-        for club, idx_group in free_pool.groupby("team_id_2026").groups.items():
-            locked_from_club = (locked["team_id_2026"] == club).sum()
+        # Bei erzwungenem Torwart-Trio zählen die Torhüter NICHT gegen das
+        # Vereinslimit: das Limit bildet das Klumpenrisiko aus Faustregel
+        # 'vereinshaeufung_risiko' ab (Formkrise eines Vereins trifft mehrere
+        # Kaderplätze gleichzeitig), aber von drei Torhütern eines Vereins
+        # steht immer nur einer im Tor. Die drei sonst gegen das Limit zu
+        # rechnen würde das Trio faktisch verbieten oder den Verein für
+        # Feldspieler sperren -- beides wäre eine Nebenwirkung, keine
+        # Absicht.
+        limit_pool = free_pool[free_pool["position_2026"] != "GOALKEEPER"] if gk_trio_same_club else free_pool
+        locked_fuer_limit = locked[locked["position_2026"] != "GOALKEEPER"] if (gk_trio_same_club and len(locked)) else locked
+        for club, idx_group in limit_pool.groupby("team_id_2026").groups.items():
+            locked_from_club = (locked_fuer_limit["team_id_2026"] == club).sum() if len(locked_fuer_limit) else 0
             prob += pulp.lpSum(x[i] for i in idx_group) <= max(club_limit - locked_from_club, 0)
+
+    if gk_trio_same_club:
+        # Binärvariable je Verein: genau einer ist der "Torwart-Verein", und
+        # jeder gewählte Torhüter muss aus ihm stammen. Vereine mit weniger
+        # als der geforderten Zahl Torhüter im Pool kommen gar nicht erst in
+        # Frage -- sie können die Quote nicht erfüllen und würden das Modell
+        # nur unlösbar machen.
+        gk_pool = free_pool[free_pool["position_2026"] == "GOALKEEPER"]
+        gk_quota = remaining_quotas.get("GOALKEEPER", 0)
+        locked_gk_clubs = set(locked[locked["position_2026"] == "GOALKEEPER"]["team_id_2026"]) if len(locked) else set()
+        if gk_quota > 0:
+            zaehlung = gk_pool.groupby("team_id_2026").size()
+            moegliche = [c for c, n in zaehlung.items() if n >= gk_quota]
+            if locked_gk_clubs:
+                # Schon fixierte Torhüter geben den Verein vor.
+                if len(locked_gk_clubs) > 1:
+                    return {"status": "Infeasible",
+                            "error": "Fixierte Torhüter stammen aus mehreren Vereinen -- "
+                                     "mit gk_trio_same_club nicht vereinbar"}
+                moegliche = [c for c in moegliche if c in locked_gk_clubs]
+            if not moegliche:
+                return {"status": "Infeasible",
+                        "error": f"Kein Verein stellt {gk_quota} Torhüter im Kandidatenpool"}
+            y = {c: pulp.LpVariable(f"gkclub_{c}", cat="Binary") for c in moegliche}
+            prob += pulp.lpSum(y.values()) == 1
+            for c in moegliche:
+                idx = gk_pool.index[gk_pool["team_id_2026"] == c]
+                # Alle gk_quota Torhüter aus c, wenn y[c]=1; sonst keiner.
+                prob += pulp.lpSum(x[i] for i in idx) == gk_quota * y[c]
+            # Torhüter aus Vereinen, die gar nicht in Frage kommen, sperren.
+            for i in gk_pool.index[~gk_pool["team_id_2026"].isin(moegliche)]:
+                prob += x[i] == 0
+
+    if position_budget:
+        for pos, betrag in position_budget.items():
+            idx = free_pool.index[free_pool["position_2026"] == pos]
+            locked_kosten = locked[locked["position_2026"] == pos]["market_value_2026"].sum() if len(locked) else 0
+            prob += pulp.lpSum(x[i] * free_pool.loc[i, "market_value_2026"] for i in idx) == betrag - locked_kosten
 
     squad_size = sum(q for q in remaining_quotas.values() if q > 0)
     for prev in forbidden_sets:
