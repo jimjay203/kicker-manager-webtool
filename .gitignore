@@ -5,10 +5,19 @@
 data/*.db
 data/*.db-shm
 data/*.db-wal
+data/backups/
+
+# Laufprotokolle der Scraper -- reproduzierbar, teils sehr gross.
+*.log
 
 # Rohe understat-JSONs (ein File je Spiel, ~76 MB) -- Quelle für
 # understat_ingest.py, selbst kein Code und nicht kleinteilig diffbar.
 understat/json/
+
+# ACHTUNG, Ausnahme zu "data/*.db": planner.db enthaelt die einzigen NICHT
+# reproduzierbaren Daten (recherchierte Annotationen, Kaderregeln, Szenarien).
+# Die werden ueber planner_handeingaben.py nach handeingaben/*.csv exportiert
+# und SIND versioniert -- siehe PROJECT_CONTEXT.md 9.7.
 
 # CSV-Exporte der Analyseskripte (analysis_*.py) -- reproduzierbar durch
 # erneuten Lauf, kein Quellmaterial.
