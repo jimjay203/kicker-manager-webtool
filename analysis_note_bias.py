@@ -249,6 +249,129 @@ def fit_und_prognose(training: pd.DataFrame, feature_cols: list[str], domain: st
 # Zusammenführen, Export
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# Domain D: Spielebene -- offensive UND defensive Prozessdaten je SPIEL
+# --------------------------------------------------------------------------
+#
+# Warum diese vierte Domain die drei oberen ablöst, wo sie verfügbar ist:
+# die Domains A-C mussten die Defensivarbeit aus `ligainsider.ranking`
+# nehmen, das nur SAISON-Aggregate kennt -- die offensiven understat-Daten
+# liegen dagegen je Spiel vor. Beides ließ sich deshalb nur auf der gröberen
+# Saisonebene zusammenführen. Seit `ligainsider_spielerdaten_ingest.py` die
+# Spieltagswerte in `spieler_spieltag` schreibt, geht das auf Spielebene.
+#
+# Der Unterschied ist nicht kosmetisch: auf Saisonebene sah es so aus, als
+# wären 54 % der Notenlücke zwischen Innenverteidigern und Außenverteidigern
+# nur eine Lücke in den Merkmalen. Auf Spielebene (12.625 statt 700 Zeilen)
+# sind es 34 % -- Saisonmittelwerte glätten genau die Spiel-zu-Spiel-
+# Schwankung weg, an der sich der Zusammenhang zwischen Defensivarbeit und
+# Note überhaupt zeigt, und schreiben der Defensivarbeit dadurch zu viel
+# Erklärungskraft zu.
+
+QUOTEN_METRIKEN = ["passquote", "zweikampfquote", "luftkampfquote", "tacklingquote",
+                    "erfolgreiche_dribblings", "schussgenauigkeit"]
+ZAEHL_METRIKEN = ["geklaerte_baelle", "abgefangene_baelle", "balleroberungen", "ballverluste",
+                   "fouls", "geblockte_baelle", "torschussvorlagen", "grosschancen_kreiert",
+                   "torschuesse", "error"]
+OFFENSIV_MERKMALE = ["goals", "assists", "xg", "xa", "shots", "key_passes",
+                      "xgchain", "xgbuildup", "minuten", "tordiff", "heim"]
+
+
+def load_spielebene(conn: sqlite3.Connection) -> pd.DataFrame:
+    """kicker-Note + understat-Offensive + LigaInsider-Defensive, je Spiel."""
+    li = pd.read_sql_query(
+        """
+        SELECT xp.player_id, CAST(SUBSTR(s.saison, 1, 4) AS INTEGER) AS jahr, s.spieltag,
+               s.metrik, s.quote, s.nenner, s.wert, s.position AS li_pos_spiel
+        FROM ligainsider.spieler_spieltag s
+        JOIN ligainsider.xref_player xp
+          ON xp.externe_id = s.player_extern AND xp.quelle = 'ligainsider'
+        WHERE s.liga = 1
+        """,
+        conn,
+    )
+    if li.empty:
+        return li
+    li["v"] = li["quote"].fillna(li["wert"])
+    wide = li.pivot_table(index=["player_id", "jahr", "spieltag"], columns="metrik",
+                          values="v", aggfunc="first")
+    wide.columns = [f"li_{c.replace('-', '_')}" for c in wide.columns]
+    mengen = li[li["nenner"].notna()].pivot_table(
+        index=["player_id", "jahr", "spieltag"], columns="metrik", values="nenner", aggfunc="first")
+    mengen.columns = [f"n_{c.replace('-', '_')}" for c in mengen.columns]
+    pos = li.dropna(subset=["li_pos_spiel"]).groupby(
+        ["player_id", "jahr", "spieltag"])["li_pos_spiel"].first()
+    wide = wide.join(mengen).join(pos).reset_index()
+
+    kick = pd.read_sql_query(
+        """
+        SELECT vk.player_id, s.jahr, m.matchday AS spieltag, ps.position,
+               vk.grade, vk.xg, vk.xa, vk.shots, vk.key_passes, vk.xgchain, vk.xgbuildup,
+               vk.understat_minuten AS minuten, pm.goals, pm.assists,
+               CASE WHEN m.home_team_id = ps.team_id THEN m.home_score - m.guest_score
+                    ELSE m.guest_score - m.home_score END AS tordiff,
+               CASE WHEN m.home_team_id = ps.team_id THEN 1 ELSE 0 END AS heim
+        FROM v_us_spiel_vs_kicker vk
+        JOIN kicker.player_match pm ON pm.player_id = vk.player_id AND pm.match_id = vk.match_id
+        JOIN kicker.match m ON m.match_id = vk.match_id
+        JOIN kicker.season s ON s.season_id = m.season_id AND s.liga = 1
+        JOIN kicker.player_season ps ON ps.player_id = vk.player_id AND ps.season_id = m.season_id
+        WHERE vk.grade IS NOT NULL AND vk.status = 'STARTER' AND vk.understat_minuten >= 25
+          AND ps.position IN ('DEFENDER', 'MIDFIELDER', 'FORWARD')
+        """,
+        conn,
+    )
+    d = kick.merge(wide, on=["player_id", "jahr", "spieltag"], how="inner")
+    # Quoten in absolute erfolgreiche Aktionen umrechnen: eine Zweikampfquote
+    # von 100 % aus 1/1 ist etwas anderes als aus 12/12, und ein fehlender
+    # Wert heißt "keine Aktion" (= 0), nicht "0 % Erfolg".
+    for q in QUOTEN_METRIKEN:
+        d[f"erf_{q}"] = (d.get(f"li_{q}", pd.Series(dtype=float)).fillna(0) / 100.0) * \
+                        d.get(f"n_{q}", pd.Series(dtype=float)).fillna(0)
+        d[f"vol_{q}"] = d.get(f"n_{q}", pd.Series(dtype=float)).fillna(0)
+    for z in ZAEHL_METRIKEN:
+        d[f"z_{z}"] = d.get(f"li_{z}", pd.Series(dtype=float)).fillna(0)
+    return d.dropna(subset=OFFENSIV_MERKMALE)
+
+
+def fit_spielebene(d: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+    """Note ~ Offensive + Defensive + Teamergebnis + Position, je Spiel.
+    Das Teamergebnis MUSS mit hinein: ohne diese Kontrolle misst man nur,
+    wer in einer guten Mannschaft spielt."""
+    if len(d) < 500:
+        return {"ok": False, "n": len(d)}, pd.DataFrame()
+    cols = OFFENSIV_MERKMALE + \
+        [f"erf_{q}" for q in QUOTEN_METRIKEN] + [f"vol_{q}" for q in QUOTEN_METRIKEN] + \
+        [f"z_{z}" for z in ZAEHL_METRIKEN]
+    # ACHTUNG Einheit: die anderen Domains fitten auf der ROHEN grade-Skala
+    # (100 = Note 1,0 ... 600 = Note 6,0), und `punkte_je_residuum()` in
+    # analysis_gesamteinschaetzung.py rechnet mit genau dieser Einheit
+    # (0,04 Punkte je grade-Schritt). Würde hier auf Note-Skala (grade/100)
+    # gefittet, wären die Residuen um Faktor 100 zu klein und die
+    # Note-Korrektur praktisch wirkungslos -- beim Bauen genau so passiert
+    # (Korrekturen von ±0,5 statt ±50 Punkten).
+    y = -d["grade"].to_numpy(dtype=float)
+    X = [np.ones(len(d))] + [d[c].to_numpy(dtype=float) for c in cols]
+    for p in ("MIDFIELDER", "FORWARD"):
+        X.append((d["position"] == p).to_numpy(dtype=float))
+    X = np.column_stack(X)
+    modell = fit_ols(y, X, ["const"] + cols + ["pos_MID", "pos_FOR"])
+    d = d.assign(residual_spiel=y - (X @ modell["coef"]))
+    # Je Spieler über die ZIELSAISON-Vorsaison mitteln -- dieselbe Basis wie
+    # die anderen Domains (Prognose 2026 aus den 2025er Daten).
+    ziel = d[d["jahr"] == 2025]
+    agg = ziel.groupby("player_id").agg(
+        n=("residual_spiel", "size"),
+        residual=("residual_spiel", "mean"),
+        actual_note=("grade", lambda g: -g.mean()),   # rohe grade-Einheit, siehe oben
+    ).reset_index()
+    agg = agg[agg["n"] >= MIN_SPIELE_ANGRIFF]
+    agg["domain"] = "spielebene"
+    agg["predicted_note"] = agg["actual_note"] + agg["residual"]
+    agg["model_r2"] = modell["r2"]
+    return modell, agg
+
+
 def load_spielerinfo(conn: sqlite3.Connection) -> pd.DataFrame:
     """Name/Team/Marktwert 2026 -- für den CSV-Export, nicht fürs Modell."""
     return pd.read_sql_query(
@@ -339,7 +462,21 @@ def main() -> None:
         print(f"  zu wenig Daten (n={modell_tw['n']})")
     print(f"  -> {len(ergebnis_c)} Spieler-Prognosen (Saison 2025)")
 
-    alle = pd.concat([ergebnis_a, ergebnis_b, ergebnis_c], ignore_index=True)
+    print("\n=== Domain: Spielebene (understat + LigaInsider je SPIEL) ===")
+    sp = load_spielebene(conn)
+    if sp.empty:
+        modell_sp, ergebnis_d = {"ok": False, "n": 0}, pd.DataFrame()
+        print("  keine Spieltagsdaten -- ligainsider_spielerdaten_ingest.py laufen lassen")
+    else:
+        modell_sp, ergebnis_d = fit_spielebene(sp)
+        if modell_sp["ok"]:
+            print(f"  n={modell_sp['n']:6d} Spielzeilen, {sp['player_id'].nunique()} Spieler, "
+                  f"R^2={modell_sp['r2']:.3f}")
+        else:
+            print(f"  zu wenig Daten (n={modell_sp['n']})")
+    print(f"  -> {len(ergebnis_d)} Spieler-Prognosen (Saison 2025)")
+
+    alle = pd.concat([ergebnis_a, ergebnis_b, ergebnis_c, ergebnis_d], ignore_index=True)
     if alle.empty:
         print("\nKeine Ergebnisse -- Abbruch.")
         conn.close()
