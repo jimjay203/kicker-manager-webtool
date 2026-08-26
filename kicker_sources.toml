@@ -1,0 +1,109 @@
+# Quellkonfiguration für die kicker-Managerspiel-Ingest-Pipeline.
+# Hashes sind nicht ableitbar und stammen aus Kicker.txt (manuell gepflegt).
+# season_id wird beim Laden aus der URL geparst und gegen liga/saison geprüft.
+
+[[source]]
+liga = 1
+saison = 2026
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012026/880a8bb2fd86ab2c4558e2ae6f6aabdc.json"
+
+[[source]]
+liga = 1
+saison = 2025
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012025/a3f458c59908454bda98076b10cab2c5.json"
+
+[[source]]
+liga = 1
+saison = 2024
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012024/3d23ad216c5c3606d4d51450a6e60d92.json"
+
+[[source]]
+liga = 1
+saison = 2023
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012023/4b5352eebbcdb79986964d4237dd0ced.json"
+
+[[source]]
+liga = 1
+saison = 2022
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012022/667811319d63a1e1313b34c5823ea3a4.json"
+
+[[source]]
+liga = 1
+saison = 2021
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012021/a97d47160087296eb7f279ec43a27618.json"
+
+[[source]]
+liga = 1
+saison = 2020
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00012020/a840fad09a15da8bd3ea2b45664bae7e.json"
+
+[[source]]
+liga = 2
+saison = 2026
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022026/5741d423cb8a19eaef393a443899b540.json"
+
+[[source]]
+liga = 2
+saison = 2025
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022025/250864c4577a211b946e1a9d79a015e4.json"
+
+[[source]]
+liga = 2
+saison = 2024
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022024/7d1e5d5034f6db775a5814bff49367ce.json"
+
+[[source]]
+liga = 2
+saison = 2023
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022023/ca66bedc378d3efd6b5ce35bbb248886.json"
+
+[[source]]
+liga = 2
+saison = 2022
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022022/b3946d5b519ebed63df52f216740f711.json"
+
+[[source]]
+liga = 2
+saison = 2021
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022021/f9d9e91f35a962923b65dc832ede3a89.json"
+
+[[source]]
+liga = 2
+saison = 2020
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00022020/0e5baf8bf292a86cbef5b5328e5cb4e7.json"
+
+[[source]]
+liga = 3
+saison = 2026
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032026/a73ef2b38549bbf366dfd30d83e0a212.json"
+
+[[source]]
+liga = 3
+saison = 2025
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032025/3bec80a4c37c1ef69a94e16daac9c140.json"
+
+[[source]]
+liga = 3
+saison = 2024
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032024/b5706aa8b325f00bbc426e1be302abf8.json"
+
+[[source]]
+liga = 3
+saison = 2023
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032023/53d74cd9f6c54e52fff3b6e44fba95af.json"
+
+[[source]]
+liga = 3
+saison = 2022
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032022/7800ee832e66974e1c85246735183897.json"
+
+[[source]]
+liga = 3
+saison = 2021
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032021/a9daed03be844596fb736749bd0b04b4.json"
+
+[[source]]
+liga = 3
+saison = 2020
+url = "https://www.kicker-libero.de/api/sportsdata/v1/client_database/se-k00032020/8b822fe5ee370c12f3bf188b9821a33d.json"
+

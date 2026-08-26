@@ -31,6 +31,41 @@ CREATE TABLE IF NOT EXISTS raw_payload (
   UNIQUE (url, content_hash)
 );
 
+-- Spieler-Spieltagsdaten (ligainsider_spielerdaten_scraper/-_ingest.py).
+--
+-- Warum diese Tabelle zusätzlich zu `ranking` existiert: `ranking` liefert
+-- dieselben Kennzahlen nur als SAISON-Aggregat je Kategorie. Für die
+-- Note-Bias-Analyse (analysis_note_bias.py, PROJECT_CONTEXT.md 9.5) ist das
+-- die entscheidende Grenze gewesen -- die offensive Seite (understat) liegt
+-- pro Spiel vor, die defensive nur pro Saison, weshalb beides nur auf der
+-- gröberen Saisonebene zusammenkam. Die Spielerdatenseite
+-- (`/<name>_<id>/bundesliga_daten/saison-<von>-<bis>/`) enthält dieselben
+-- 16 Kennzahlen je Spieltag, inklusive der auf dem Platz tatsächlich
+-- eingenommenen Position -- damit wird die Bias-Analyse auf Spielebene
+-- möglich.
+--
+-- Quoten stehen auf der Seite als "75% (6/8)" -- Zähler und Nenner werden
+-- getrennt gespeichert, weil erst sie eine Gewichtung nach Aktionsmenge
+-- erlauben (eine 100%-Zweikampfquote aus 1/1 ist etwas anderes als aus
+-- 12/12).
+CREATE TABLE IF NOT EXISTS spieler_spieltag (
+  player_extern   TEXT NOT NULL,     -- LigaInsider-Spieler-ID (= xref_player.externe_id)
+  saison          TEXT NOT NULL,     -- '2025-2026'
+  liga            INTEGER NOT NULL,
+  spieltag        INTEGER NOT NULL,
+  position        TEXT,              -- Position DIESES Spiels ('IV', 'B' = Bank, NULL = kein Kader
+  metrik          TEXT NOT NULL,     -- 'zweikaempfe', 'tacklings', ... (slug wie in `ranking`)
+  quote           REAL,              -- Prozentwert, falls die Kennzahl einen hat
+  zaehler         REAL,              -- z.B. gewonnene Zweikämpfe
+  nenner          REAL,              -- z.B. gesamte Zweikämpfe
+  wert            REAL,              -- absolute Kennzahlen ohne Quote (Fouls, geklärte Bälle, ...)
+  abgerufen_am    TEXT NOT NULL,
+  PRIMARY KEY (player_extern, saison, liga, spieltag, metrik)
+);
+
+CREATE INDEX IF NOT EXISTS idx_spieler_spieltag_player ON spieler_spieltag (player_extern, saison);
+CREATE INDEX IF NOT EXISTS idx_spieler_spieltag_metrik ON spieler_spieltag (metrik, saison);
+
 -- Meldungen als Ereignisse, nie überschreiben (PROJECT_CONTEXT.md 5.1).
 CREATE TABLE IF NOT EXISTS meldung (
   id              INTEGER PRIMARY KEY,

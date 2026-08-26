@@ -2,12 +2,19 @@
 
 Diese Trennung ist ein Abnahmekriterium des Projekts, keine Stilfrage:
 
-- **kicker.db** ist das Ergebnis der externen Ingest-Pipeline (siehe
-  PROJECT_CONTEXT.md Abschnitt 2, separates Repo). Dieses Webtool öffnet sie
-  ausschließlich lesend -- nicht nur per Konvention, sondern über den
-  SQLite-URI-Modus "mode=ro": ein versehentlicher Schreibzugriff auf eine
-  `kicker.*`-Tabelle schlägt mit "attempt to write a readonly database" fehl,
-  statt still zu funktionieren.
+- **kicker.db** wird von kicker_ingest.py befüllt (portiert aus dem
+  ehemals separaten kicker-manager-Repo, siehe PROJECT_CONTEXT.md Abschnitt
+  2), über den Trigger-Endpoint /api/ingest-status/trigger und die
+  Datenpflege-Seite anstoßbar -- mit Backup vor jedem Lauf und einer
+  Plausibilitätsprüfung, die den erwarteten Vorsaison-Spiegel-Umbruch von
+  einem kaputten Abruf unterscheidet (kicker_ingest_safety.py). Der
+  laufende Webprozess selbst öffnet sie trotzdem ausschließlich lesend --
+  nicht nur per Konvention, sondern über den SQLite-URI-Modus "mode=ro":
+  ein versehentlicher Schreibzugriff auf eine `kicker.*`-Tabelle aus dem
+  Anfrage-Pfad schlägt mit "attempt to write a readonly database" fehl,
+  statt still zu funktionieren. kicker_ingest.py öffnet dieselbe Datei für
+  seine eigenen Läufe separat und schreibbar (eigene sqlite3-Verbindung,
+  nicht über get_connection()).
 - **planner.db** enthält ausschließlich, was dieses Webtool selbst schreibt
   als echte Handeingabe (Annotationen, Szenarien) plus gecachte Modell-/
   Simulationsläufe, und wird als "main"-Schema geöffnet. Sie ist jederzeit
@@ -73,9 +80,10 @@ def _ensure_schema_exists(path: Path, schema_sql: Path) -> None:
 def get_connection() -> sqlite3.Connection:
     """Öffnet planner.db (mit Schema), hängt kicker.db read-only,
     understat.db read-only und ligainsider.db schreibbar an, legt die
-    TEMP-Kennzahlen-Views neu an. Wirft, wenn kicker.db fehlt -- dieses
-    Webtool erzeugt sie nie selbst, sie muss aus der Ingest-Pipeline
-    vorhanden sein (siehe README.md). understat.db/ligainsider.db sind
+    TEMP-Kennzahlen-Views neu an. Wirft, wenn kicker.db fehlt -- diese
+    Funktion (der Anfrage-Pfad des Webprozesses) erzeugt sie nie selbst,
+    sie muss einmal über kicker_ingest.py (CLI oder Trigger-Endpoint,
+    siehe README.md) angelegt worden sein. understat.db/ligainsider.db sind
     dagegen kein hartes Voraussetzungskriterium: existieren sie noch nicht
     (Ingest/Scraper noch nicht gelaufen), werden sie hier einmalig leer mit
     ihrem Schema angelegt, damit die zugehörigen TEMP-Views in views.sql
@@ -87,9 +95,9 @@ def get_connection() -> sqlite3.Connection:
     kicker_path = Path(KICKER_DB_PATH)
     if not kicker_path.exists():
         raise FileNotFoundError(
-            f"kicker.db nicht gefunden unter {kicker_path} -- diese Datei kommt aus der "
-            "separaten Ingest-Pipeline (PROJECT_CONTEXT.md Abschnitt 2) und wird von diesem "
-            "Webtool nie selbst erzeugt. Pfad über KICKER_DB_PATH konfigurierbar."
+            f"kicker.db nicht gefunden unter {kicker_path} -- einmal `python3 kicker_ingest.py` "
+            "laufen lassen (CLI) oder über die Datenpflege-Seite/den Trigger-Endpoint anstoßen "
+            "(PROJECT_CONTEXT.md Abschnitt 2). Pfad über KICKER_DB_PATH konfigurierbar."
         )
 
     understat_path = Path(UNDERSTAT_DB_PATH)
